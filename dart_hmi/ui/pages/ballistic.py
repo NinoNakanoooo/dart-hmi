@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -27,7 +26,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
-    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -52,7 +50,7 @@ from ...core.identify import Sample, synthetic
 from ...core.identify import fit as ident_fit
 from ...core.model import EventRecord
 from ..theme import C
-from ..widgets import Card, Kpi, PageHeader, StatusPill
+from ..widgets import Card, DragSpinBox, DragSpinBoxInt, Kpi, PageHeader, StatusPill
 
 FOV = 34.0
 
@@ -118,8 +116,13 @@ class View3D(QWidget):
             # 命中后物理上停在靶面，积分数组却会继续算到落地，绘制必须截断
             self._end_idx = int(np.clip(np.searchsorted(traj.t, traj.t_hit), 1, len(traj.t) - 1))
         if traj is not None:
-            self.center = np.array([traj.ground[0] * 0.42, 0.0, max(0.9, traj.apex_m * 0.75)])
-            self.cam_dist = float(np.clip(traj.ground[0] * 0.95, 9.0, 34.0))
+            # 自动取景：以靶位为远端、按视口宽高比反算相机距离，竖直的视图也不会把靶板裁掉
+            x_far = (self.target[0] + 0.8) if self.target else float(traj.ground[0])
+            self.center = np.array([x_far * 0.45, 0.0, max(0.9, traj.apex_m * 0.8)])
+            aspect = max(0.55, self.width() / max(1, self.height()))
+            half = max(1.5, x_far - self.center[0])
+            self.cam_dist = float(np.clip(
+                half / (math.tan(math.radians(FOV) / 2.0) * aspect) * 1.12, 9.0, 42.0))
         self.update()
 
     def set_measured(self, pts: list[tuple[float, float]]) -> None:
@@ -356,14 +359,19 @@ class View3D(QWidget):
             if (z > 0.25).all():
                 p.drawLine(QPointF(*pts[0]), QPointF(*pts[1]))
 
-        # 标签
+        # 标签（靠近右边界时自动翻到左侧，避免被裁掉）
         lp, lz = self._project([(x_t + d / 2 + 0.12, y_t, z_t + 0.04)])
         if lz[0] > 0.25:
             f = QFont(self.font())
             f.setPointSizeF(8.0)
             p.setFont(f)
             p.setPen(QPen(QColor(C["warn"])))
-            p.drawText(QPointF(lp[0][0] + 4, lp[0][1]), f"靶 {x_t:.1f} m · 高 {z_t:.2f} m")
+            text = f"靶 {x_t:.1f} m · 高 {z_t:.2f} m"
+            tw = p.fontMetrics().horizontalAdvance(text)
+            lx = lp[0][0] + 4
+            if lx + tw > self.width() - 6:
+                lx = lp[0][0] - tw - 10
+            p.drawText(QPointF(max(4.0, lx), lp[0][1]), text)
 
     def _draw_launcher(self, p: QPainter) -> None:
         h = self.cond.height_m
@@ -374,9 +382,16 @@ class View3D(QWidget):
             ([(0, -0.32, h * 0.55), (0.5, -0.32, h * 0.55), (0.5, 0.32, h * 0.55), (0, 0.32, h * 0.55)], 70),
         ):
             self._poly(p, face, QColor(shade, shade + 12, shade + 22), QColor(90, 112, 130), 1.0)
-        # 发射管
-        self._line(p, (0.1, 0, h), (0.85, 0, h + 0.12), QColor(C["accent"]), 6)
-        self._line(p, (0.1, 0, h), (0.85, 0, h + 0.12), QColor(210, 240, 250, 160), 2)
+        # 发射管：跟随当前弹道出膛方向，斜抛时能直接看出仰角
+        if self.traj is not None and len(self.traj.pos) > 1:
+            d = self.traj.pos[1] - self.traj.pos[0]
+        else:
+            d = np.array([1.0, 0.0, 0.12])
+        d = d / max(1e-9, float(np.linalg.norm(d)))
+        base = np.array([0.10, 0.0, h]) + d * 0.02
+        tip = base + d * 0.78
+        self._line(p, tuple(base), tuple(tip), QColor(C["accent"]), 6)
+        self._line(p, tuple(base), tuple(tip), QColor(210, 240, 250, 160), 2)
 
     def _draw_path(self, p: QPainter, traj: Trajectory | None, color: QColor,
                    width: float, dash=None) -> None:
@@ -715,7 +730,8 @@ class BallisticPage(QWidget):
 
         head = PageHeader(
             "三维弹道",
-            "输入高度、风速与飞镖架力度 → 三维轨迹与落点；也可反推命中目标所需的力度与仰角")
+            "输入高度、风速与飞镖架力度 → 三维轨迹与落点；也可反推命中目标所需的力度与仰角"
+            "（数值框可左右拖动或滚轮微调）")
         self.pill = StatusPill("就绪", C["accent2"])
         head.add_action(self.pill)
         root.addWidget(head)
@@ -807,8 +823,8 @@ class BallisticPage(QWidget):
         root.addLayout(body, 1)
 
     def _spin(self, lo: float, hi: float, val: float, step: float, suffix: str,
-              dec: int = 2) -> QDoubleSpinBox:
-        sp = QDoubleSpinBox()
+              dec: int = 2) -> DragSpinBox:
+        sp = DragSpinBox()
         sp.setRange(lo, hi)
         sp.setDecimals(dec)
         sp.setSingleStep(step)
@@ -854,8 +870,8 @@ class BallisticPage(QWidget):
         fire = Card("发射与目标")
         g2 = QGridLayout()
         g2.setSpacing(6)
-        self.spin_tension = self._spin(6.0, 60.0, 29.0, 0.5, " kg")
-        self.spin_pitch = self._spin(-5.0, 20.0, 2.5, 0.1, " °")
+        self.spin_tension = self._spin(1.0, 60.0, 3.6, 0.2, " kg")
+        self.spin_pitch = self._spin(-5.0, 35.0, 20.0, 0.5, " °", 1)
         self.spin_yaw = self._spin(-8.0, 8.0, 0.0, 0.05, " °")
         self.spin_dist = self._spin(3.0, 28.0, 16.0, 0.1, " m")
         self.spin_ty = self._spin(-6.0, 6.0, 0.0, 0.1, " m")
@@ -931,6 +947,7 @@ class BallisticPage(QWidget):
         lay.addWidget(self.lbl_inv)
 
         tip = QLabel("说明：解力度时固定当前仰角；解仰角时固定当前架体力度。"
+                     "仰角拉高、力度降低即可得到高抛弹道（飞镖自上而下落入水平靶面）。"
                      "残差 > 5 mm 说明该构型不可达，需要调整发射位或仰角。")
         tip.setObjectName("PageHint")
         tip.setWordWrap(True)
@@ -984,7 +1001,7 @@ class BallisticPage(QWidget):
         self.spin_st = self._spin(0.0, 10.0, 1.5, 0.5, " %")
         self.spin_sw = self._spin(0.0, 5.0, 0.6, 0.1, " m/s")
         self.spin_sy = self._spin(0.0, 1.0, 0.02, 0.01, " °", 3)
-        self.spin_n = QSpinBox()
+        self.spin_n = DragSpinBoxInt()
         self.spin_n.setRange(100, 2000)
         self.spin_n.setSingleStep(100)
         self.spin_n.setValue(400)

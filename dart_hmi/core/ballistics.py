@@ -238,7 +238,7 @@ def _bisect(f, lo: float, hi: float, tol: float, iters: int = 46) -> tuple[float
 
 def solve_tension(cond: Conditions, spec: DartSpec, pitch_deg: float, yaw_deg: float,
                   target: tuple[float, float, float],
-                  t_min: float = 8.0, t_max: float = 60.0,
+                  t_min: float = 1.0, t_max: float = 60.0,
                   tol: float = 0.005) -> tuple[float, float] | None:
     """给定仰角，二分求解命中目标高度所需的拉力；返回 (拉力, 高度残差米)。"""
     x_t, _y_t, z_t = target
@@ -261,7 +261,7 @@ def solve_tension(cond: Conditions, spec: DartSpec, pitch_deg: float, yaw_deg: f
 
 def solve_pitch(cond: Conditions, spec: DartSpec, tension_kg: float, yaw_deg: float,
                 target: tuple[float, float, float],
-                p_min: float = -6.0, p_max: float = 20.0,
+                p_min: float = -6.0, p_max: float = 35.0,
                 tol: float = 0.005) -> float | None:
     """给定拉力，二分求解命中所需的仰角（度）。"""
     x_t, _y_t, z_t = target

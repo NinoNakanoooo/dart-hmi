@@ -5,12 +5,14 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QDoubleSpinBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QSizePolicy,
+    QSpinBox,
     QTableWidget,
     QVBoxLayout,
     QWidget,
@@ -275,6 +277,82 @@ class Divider(QFrame):
             self.setFixedHeight(1)
         else:
             self.setFixedWidth(1)
+
+
+class _DragValueMixin:
+    """数值框的拖动调值行为：按住左右拖动连续调节，单击则进入键盘输入。
+
+    以 8 px 为一档；Shift 加速 10×，Ctrl 减速到 0.1×，与三维软件的手感一致。
+    """
+
+    _PX_PER_STEP = 8.0
+
+    def _init_drag(self) -> None:
+        self.setToolTip("左右拖动调值 · 单击输入 · 滚轮微调")
+        self.lineEdit().setCursor(Qt.SizeHorCursor)
+        self.setAccelerated(True)
+        self._drag_x: float | None = None
+        self._drag_val = 0.0
+        self._dragging = False
+
+    def _in_edit(self, pos) -> bool:
+        return self.lineEdit().geometry().contains(pos.toPoint())
+
+    def mousePressEvent(self, ev) -> None:  # noqa: N802
+        if ev.button() == Qt.LeftButton and self._in_edit(ev.position()):
+            self.setFocus(Qt.MouseFocusReason)
+            self._drag_x = ev.position().x()
+            self._drag_val = float(self.value())
+            self._dragging = False
+            ev.accept()
+            return
+        super().mousePressEvent(ev)
+
+    def mouseMoveEvent(self, ev) -> None:  # noqa: N802
+        if self._drag_x is None:
+            super().mouseMoveEvent(ev)
+            return
+        dx = ev.position().x() - self._drag_x
+        if not self._dragging:
+            if abs(dx) < 3.0:
+                return
+            self._dragging = True
+            self.lineEdit().deselect()
+        mult = 10.0 if ev.modifiers() & Qt.ShiftModifier else (
+            0.1 if ev.modifiers() & Qt.ControlModifier else 1.0)
+        step = self.singleStep() * mult
+        self.setValue(self._drag_val + round(dx / self._PX_PER_STEP) * step)
+        ev.accept()
+
+    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if self._drag_x is not None:
+            if not self._dragging:          # 没拖动 = 单击，按落点放光标，便于只改一位数字
+                le = self.lineEdit()
+                le.setCursorPosition(le.cursorPositionAt(le.mapFrom(self, ev.position().toPoint())))
+            self._drag_x = None
+            self._dragging = False
+            ev.accept()
+            return
+        super().mouseReleaseEvent(ev)
+
+
+class DragSpinBox(_DragValueMixin, QDoubleSpinBox):
+    """可拖动调值的浮点数值框。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._init_drag()
+
+
+class DragSpinBoxInt(_DragValueMixin, QSpinBox):
+    """可拖动调值的整数数值框。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._init_drag()
+
+    def setValue(self, val: float) -> None:  # noqa: N802
+        super().setValue(int(round(val)))
 
 
 class FieldRow(QWidget):
