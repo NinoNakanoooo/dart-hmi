@@ -197,7 +197,7 @@ python -m dart_hmi --sim      # 启动并直接连上模拟下位机
 
 ```bash
 pip install -e ".[dev]"
-python -m pytest -q          # 69 个单测，约 2 s
+python -m pytest -q          # 73 个单测，约 2 s
 python -m ruff check .
 python tools/verify_protocol.py
 ```

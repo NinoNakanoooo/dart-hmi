@@ -75,7 +75,7 @@
   <text x="634" y="386" font-size="11.5" fill="#64748b">703：yaw 零点偏移</text>
   <text x="634" y="424" font-size="11" fill="#94a3b8">MSVC 冒烟测试 · C/Python 交叉校验</text>
   <text x="634" y="446" font-size="11" fill="#94a3b8">tools/crosscheck_c.py 防止两端漂移</text>
-  <text x="634" y="468" font-size="11" fill="#94a3b8">CI：pytest 69 例 + ruff</text>
+  <text x="634" y="468" font-size="11" fill="#94a3b8">CI：pytest 73 例 + ruff</text>
 
   <!-- 执行机构 -->
   <rect x="930" y="96" width="282" height="392" rx="12" fill="#ffffff" stroke="#fecaca" stroke-width="1.5"/>

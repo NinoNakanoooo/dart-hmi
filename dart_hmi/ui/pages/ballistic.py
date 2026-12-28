@@ -105,6 +105,10 @@ class View3D(QWidget):
 
         self._last_drag: QPointF | None = None
         self._keys: set[int] = set()       # WASD / Shift 按住状态
+        self._cam_cache = None             # 相机基向量缓存（每帧只算一次）
+        self._cam_key: tuple | None = None
+        self._spread_geom = None           # 散布椭圆几何缓存（世界系，只算一次）
+        self._grid = None                  # 地面网格线段缓存（世界系静态）
         self._clock = time.monotonic()
         self._timer = QTimer(self)
         self._timer.setInterval(16)
@@ -145,9 +149,42 @@ class View3D(QWidget):
         self.update()
 
     def set_spread(self, res: SpreadResult | None) -> None:
-        """蒙特卡洛 1σ/2σ 散布椭圆，画在靶面上。"""
+        """蒙特卡洛 1σ/2σ 散布椭圆，画在靶面上；几何缓存，重绘时不再重算。"""
         self.spread = res
+        self._spread_geom = None
         self.update()
+
+    def _ensure_spread_geom(self) -> dict | None:
+        """把样本折算到水平靶面并求协方差椭圆，结果缓存（世界系静态几何）。"""
+        if self._spread_geom is not None:
+            return self._spread_geom
+        if self.spread is None or self.target is None or len(self.spread.samples) == 0:
+            return None
+        x_t, y_t, z_t, _w, _d = self.target
+        mapped = np.asarray([self.plate_point(y, z)[:2]
+                             for y, z in np.asarray(self.spread.samples)])
+        mapped = mapped[np.isfinite(mapped).all(axis=1)]
+        geom: dict = {"mapped": mapped}
+        if len(mapped) >= 8:
+            vals, vecs = np.linalg.eigh(np.cov((mapped - [x_t, y_t]).T))
+            vals = np.clip(vals, 1e-9, None)
+            center = mapped.mean(axis=0)
+            ang = np.linspace(0.0, 2.0 * math.pi, 56)
+            circ = np.stack([np.cos(ang), np.sin(ang)], axis=1)
+            rings = []
+            for k in (2.0, 1.0):
+                xy = (circ * (np.sqrt(vals) * k)) @ vecs.T + center
+                rings.append(np.stack([xy[:, 0], xy[:, 1],
+                                       np.full(len(ang), z_t + 0.004)], axis=1))
+            geom["rings"] = rings
+            geom["center"] = (float(center[0]), float(center[1]), z_t + 0.004)
+        self._spread_geom = geom
+        return geom
+
+    def mapped_spread(self) -> np.ndarray | None:
+        """靶面上的落点样本（已折算、已滤除 nan），供统计复用。"""
+        geom = self._ensure_spread_geom()
+        return None if geom is None else geom["mapped"]
 
     def play(self) -> None:
         if self.traj is None:
@@ -264,15 +301,24 @@ class View3D(QWidget):
         n = np.linalg.norm(right)
         right = np.array([1.0, 0.0, 0.0]) if n < 1e-6 else right / n
         up = np.cross(right, fwd)
-        return eye, right, up, fwd
+        f = 0.5 * self.height() / math.tan(math.radians(FOV) / 2.0)
+        return eye, right, up, fwd, f
+
+    def _cam_basis(self):
+        """相机基向量 + 焦距；参数不变时复用缓存，避免每帧数十次三角函数。"""
+        key = (self.width(), self.height(), self.cam_yaw, self.cam_pitch, self.cam_dist,
+               float(self.center[0]), float(self.center[1]), float(self.center[2]))
+        if self._cam_key != key:
+            self._cam_key = key
+            self._cam_cache = self._cam()
+        return self._cam_cache
 
     def _project(self, pts) -> tuple[np.ndarray, np.ndarray]:
-        eye, right, up, fwd = self._cam()
+        eye, right, up, fwd, f = self._cam_basis()
         rel = np.atleast_2d(np.asarray(pts, dtype=float)) - eye
         z = rel @ fwd
         x = rel @ right
         y = rel @ up
-        f = 0.5 * self.height() / math.tan(math.radians(FOV) / 2.0)
         zz = np.maximum(z, 0.05)
         sx = self.width() * 0.5 + f * x / zz
         sy = self.height() * 0.5 - f * y / zz
@@ -324,22 +370,42 @@ class View3D(QWidget):
         self._draw_fx(p)
 
     def _draw_ground(self, p: QPainter) -> None:
-        for x in range(0, 31, 2):
-            col = QColor(38, 62, 82, 150) if x % 10 else QColor(56, 90, 118, 190)
-            self._line(p, (x, -8, 0), (x, 8, 0), col, 1.0)
-        for y in range(-8, 9, 2):
-            col = QColor(38, 62, 82, 130) if y else QColor(70, 108, 138, 200)
-            self._line(p, (0, y, 0), (30, y, 0), col, 1.0)
+        segs, cols, ticks = self._grid_cache()
+        ends = np.asarray([a for s in segs for a in s], dtype=float)
+        pts, z = self._project(ends)
+        p.setBrush(Qt.NoBrush)
+        for i, col in enumerate(cols):
+            if z[2 * i] <= 0.25 or z[2 * i + 1] <= 0.25:
+                continue
+            p.setPen(QPen(col, 1.0))
+            p.drawLine(QPointF(*pts[2 * i]), QPointF(*pts[2 * i + 1]))
 
         # 距离刻度
         f = QFont(self.font())
         f.setPointSizeF(7.5)
         p.setFont(f)
-        for x in range(0, 31, 4):
-            pts, z = self._project([(x, -8.2, 0)])
-            if z[0] > 0.3:
-                p.setPen(QPen(QColor(110, 134, 154)))
-                p.drawText(QPointF(pts[0][0] - 8, pts[0][1] + 12), f"{x}m")
+        p.setPen(QPen(QColor(110, 134, 154)))
+        tpts, tz = self._project(ticks)
+        for i, x in enumerate(range(0, 31, 4)):
+            if tz[i] > 0.3:
+                p.drawText(QPointF(tpts[i][0] - 8, tpts[i][1] + 12), f"{x}m")
+
+    def _grid_cache(self):
+        """地面网格与刻度的世界系坐标（不随相机变化）。"""
+        if self._grid is None:
+            segs: list[tuple] = []
+            cols: list[QColor] = []
+            for x in range(0, 31, 2):
+                segs.append(((x, -8, 0), (x, 8, 0)))
+                cols.append(QColor(56, 90, 118, 190) if x % 10 == 0
+                            else QColor(38, 62, 82, 150))
+            for y in range(-8, 9, 2):
+                segs.append(((0, y, 0), (30, y, 0)))
+                cols.append(QColor(70, 108, 138, 200) if y == 0
+                            else QColor(38, 62, 82, 130))
+            ticks = [(x, -8.2, 0) for x in range(0, 31, 4)]
+            self._grid = (segs, cols, ticks)
+        return self._grid
 
     def _draw_target(self, p: QPainter) -> None:
         """水平靶板：与地面平行，飞镖从上方落下命中（不是竖着的靶墙）。"""
@@ -434,6 +500,9 @@ class View3D(QWidget):
         if traj.t_hit > 0 and self._hit_ok:       # 参考弹道同样止于靶面；脱靶则画到地面
             pts_idx = int(np.clip(np.searchsorted(traj.t, traj.t_hit), 1, len(pos) - 1))
             pos = pos[:pts_idx + 1]
+        if len(pos) > 400:                          # 抽稀：>400 段肉眼不可辨，节省每帧投影
+            step = len(pos) // 400
+            pos = np.vstack([pos[::step], pos[-1:]])
         if dash:
             pts, z = self._project(pos)
             ok = z > 0.25
@@ -465,6 +534,11 @@ class View3D(QWidget):
         pos, sp = traj.pos, traj.speed
         end = min(getattr(self, "_end_idx", len(pos) - 1), len(pos) - 1)
         pos, sp = pos[:end + 1], sp[:end + 1]
+        if len(pos) > 500:                          # 抽稀：分段着色 ≤110 段，投影减半
+            step = len(pos) // 500
+            pos, sp = pos[::step], sp[::step]
+            pos = np.vstack([pos, traj.pos[end:end + 1]])
+            sp = np.concatenate([sp, traj.speed[end:end + 1]])
         pts, z = self._project(pos)
         n = len(pos)
 
@@ -491,30 +565,17 @@ class View3D(QWidget):
             p.drawLine(QPointF(*pts[i]), QPointF(*pts[j]))
 
     def _draw_spread(self, p: QPainter) -> None:
-        """水平靶面上的蒙特卡洛散布椭圆（1σ 实线、2σ 虚线）。"""
-        res = self.spread
-        if res is None or self.target is None or len(res.samples) < 8:
+        """水平靶面上的蒙特卡洛散布椭圆（1σ 实线、2σ 虚线）；只投影缓存的几何。"""
+        geom = self._ensure_spread_geom()
+        if geom is None or "rings" not in geom:
             return
-        x_t, y_t, z_t, _w, _d = self.target
-        mapped = np.array([self.plate_point(y, z)[:2] for y, z in np.asarray(res.samples)])
-        mapped = mapped[np.isfinite(mapped).all(axis=1)]
-        if len(mapped) < 8:
-            return
-        vals, vecs = np.linalg.eigh(np.cov((mapped - [x_t, y_t]).T))
-        vals = np.clip(vals, 1e-9, None)
-        center = mapped.mean(axis=0)
-        ang = np.linspace(0.0, 2.0 * math.pi, 56)
-        circ = np.stack([np.cos(ang), np.sin(ang)], axis=1)
-        for k, width, style, fill in (
-            (2.0, 1.4, Qt.DashLine, None),
-            (1.0, 1.8, Qt.SolidLine, qc(C["accent"], 32)),
-        ):
-            xy = (circ * (np.sqrt(vals) * k)) @ vecs.T + center
-            ring = np.stack([xy[:, 0], xy[:, 1], np.full(len(ang), z_t + 0.004)], axis=1)
+        for ring, k in ((geom["rings"][0], 2.0), (geom["rings"][1], 1.0)):
             pts, z = self._project(ring)
             if (z <= 0.25).any():
                 continue
             c = qc(C["purple"], 220) if k > 1 else qc(C["accent"], 235)
+            width, style, fill = ((1.4, Qt.DashLine, None) if k > 1
+                                  else (1.8, Qt.SolidLine, qc(C["accent"], 32)))
             poly = QPolygonF([QPointF(a, b) for a, b in pts])
             glow = QColor(c)
             glow.setAlpha(55)
@@ -527,7 +588,7 @@ class View3D(QWidget):
             p.setPen(pen)
             p.setBrush(QBrush(fill) if fill else Qt.NoBrush)
             p.drawPolygon(poly)
-        c, zc = self._project([(center[0], center[1], z_t + 0.004)])
+        c, zc = self._project([geom["center"]])
         if zc[0] > 0.25:
             p.setPen(QPen(qc(C["accent"], 220), 1.2))
             p.setBrush(QColor(C["accent"]))
@@ -1449,8 +1510,8 @@ class BallisticPage(QWidget):
 
         # 水平靶面判据：把每条弹道在 x=靶距处的 (y,z) 折算成靶面上的 (横向, 纵向)
         x_t, y_t, _z_t, w, d = self.target
-        mapped = np.array([self.view.plate_point(y, z)[:2] for y, z in res.samples])
-        if len(mapped):
+        mapped = self.view.mapped_spread()      # 复用视图缓存的折算结果，与椭圆同源
+        if mapped is not None and len(mapped):
             dx = mapped[:, 0] - x_t
             dy = mapped[:, 1] - y_t
             hit = (np.abs(dy) <= w / 2) & (np.abs(dx) <= d / 2)
@@ -1460,13 +1521,14 @@ class BallisticPage(QWidget):
             my, mx = float(dy.mean() * 1000), float(dx.mean() * 1000)
         else:
             ratio = cep = sy = sx = my = mx = 0.0
+        n_mapped = 0 if mapped is None else len(mapped)
 
-        self.k_hit.set(f"{ratio * 100:.0f}", f"{len(mapped)} 次抽样")
+        self.k_hit.set(f"{ratio * 100:.0f}", f"{n_mapped} 次抽样")
         self.lbl_mc.setText(
             f"命中率 <b>{ratio * 100:.1f}%</b> · CEP {cep:.1f} mm<br>"
             f"σ 横向 {sy:.1f} mm · σ 纵向 {sx:.1f} mm<br>"
             f"平均偏差 横向 {my:+.1f} mm / 纵向 {mx:+.1f} mm<br>"
-            f"{len(mapped)} 条弹道向量化积分，耗时 {ms:.0f} ms")
+            f"{n_mapped} 条弹道向量化积分，耗时 {ms:.0f} ms")
         self.pill.set_state(f"命中率 {ratio * 100:.0f}%",
                             C["ok"] if ratio > 0.75 else C["warn"])
 
