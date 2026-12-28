@@ -25,6 +25,7 @@ from ..core import protocol as P
 from ..core.config import LOG_DIR, AppConfig, ensure_dirs
 from ..core.controller import Controller
 from ..core.transport import available_ports
+from . import theme
 from .command_palette import Command, CommandPalette
 from .pages.ballistic import BallisticPage
 from .pages.calibration import CalibrationPage
@@ -37,7 +38,7 @@ from .pages.selfcheck import SelfCheckPage
 from .pages.settings import SettingsPage
 from .pages.shots import ShotsPage
 from .pages.waveform import WaveformPage
-from .theme import QSS, C
+from .theme import C
 from .widgets import Led, StatusPill
 
 NAV = [
@@ -63,9 +64,10 @@ class MainWindow(QMainWindow):
         self.ctl = Controller(self.cfg, self)
         self._pages: dict[int, QWidget] = {}
         self._scrolls: dict[int, QScrollArea] = {}
-        self.setWindowTitle("飞镖机器人上位机  ·  DART HMI")
+        theme.apply_theme(self.cfg.get("ui", "theme", theme.DEFAULT_THEME))
+        self.setWindowTitle(f"飞镖机器人上位机 · {self.cfg.get('ui', 'team_name', '飞镖组')}")
         self.resize(1560, 940)
-        self.setStyleSheet(QSS)
+        self.setStyleSheet(theme.QSS)
         self._build()
         self.palette_dlg = CommandPalette(self)
 
@@ -131,6 +133,8 @@ class MainWindow(QMainWindow):
             return page
         cls = NAV[idx][1]
         page = cls() if cls is ProtocolPage else cls(self.ctl)
+        if isinstance(page, SettingsPage):
+            page.personalization_changed.connect(self._on_personalization)
         # 页面内容普遍比 1366×768 的笔记本屏幕高，套一层滚动容器避免底部按钮被裁掉
         scroll = QScrollArea()
         scroll.setObjectName("PageScroll")
@@ -146,6 +150,17 @@ class MainWindow(QMainWindow):
         self._pages[idx] = page
         self._scrolls[idx] = scroll
         return page
+
+    def _on_personalization(self) -> None:
+        """主题/队名变化：主窗口级样式表必须重刷（窗口级 QSS 优先级高于应用级）。"""
+        self.setStyleSheet(theme.QSS)
+        self.refresh_personalization()
+
+    def refresh_personalization(self) -> None:
+        """队名变化时刷新侧栏标识与窗口标题。"""
+        team = self.cfg.get("ui", "team_name", "飞镖组")
+        self.lbl_team.setText(team)
+        self.setWindowTitle(f"飞镖机器人上位机 · {team}")
 
     def goto_page(self, idx: int) -> None:
         if not 0 <= idx < len(NAV):
@@ -171,11 +186,15 @@ class MainWindow(QMainWindow):
         f.setPointSize(13)
         f.setBold(True)
         brand.setFont(f)
-        brand.setStyleSheet(f"color:{C['accent']}; padding-left:16px; letter-spacing:2px;")
+        brand.setObjectName("Brand")
         sub = QLabel("飞镖机器人上位机")
         sub.setStyleSheet(f"color:{C['text_faint']}; font-size:11px; padding-left:16px; padding-bottom:8px;")
         v.addWidget(brand)
         v.addWidget(sub)
+
+        self.lbl_team = QLabel(self.cfg.get("ui", "team_name", "飞镖组"))
+        self.lbl_team.setObjectName("TeamTag")
+        v.addWidget(self.lbl_team)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)

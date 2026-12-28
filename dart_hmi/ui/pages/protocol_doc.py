@@ -203,7 +203,7 @@ class ProtocolPage(QWidget):
     # ------------------------------------------------------------------ 工具
     def _label(self, text: str) -> QLabel:
         lbl = QLabel(text)
-        lbl.setStyleSheet(f"color:{C['accent']}; font-weight:600;")
+        lbl.setObjectName("AccentText")
         return lbl
 
     def _table(self, headers: list[str], rows: list[list[str]]) -> QTableWidget:

@@ -4,13 +4,16 @@ from __future__ import annotations
 import os
 import subprocess
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -20,14 +23,18 @@ from PySide6.QtWidgets import (
 from ...core.config import CALIB_PATH, LOG_DIR, ROOT, SETTINGS_PATH
 from ...core.controller import Controller
 from ...core.transport import available_ports
+from .. import theme
 from ..widgets import Card, DragSpinBox
 
 
 class SettingsPage(QWidget):
+    personalization_changed = Signal()   # 队名/主题变化，主窗口刷新侧栏与标题
+
     def __init__(self, ctl: Controller, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.ctl = ctl
         self.cfg = ctl.cfg
+        self._theme_btns: dict[str, QPushButton] = {}
         self._build()
 
     def _build(self) -> None:
@@ -140,6 +147,47 @@ class SettingsPage(QWidget):
 
         root.addLayout(row)
 
+        # ---- 界面个性化
+        row2 = QHBoxLayout()
+        row2.setSpacing(12)
+        pers_card = Card("界面个性化")
+        gp = QGridLayout()
+        gp.setSpacing(8)
+        gp.addWidget(QLabel("主题强调色"), 0, 0)
+        self.theme_group = QButtonGroup(self)
+        self.theme_group.setExclusive(True)
+        th = QHBoxLayout()
+        th.setSpacing(6)
+        saved_theme = self.cfg.get("ui", "theme", theme.DEFAULT_THEME)
+        for name, pal in theme.THEMES.items():
+            b = QPushButton(name)
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet(
+                f"QPushButton{{background:#101821;border:1px solid #22303f;border-radius:6px;"
+                f"padding:5px 12px;color:{pal['accent']};}}"
+                f"QPushButton:hover{{background:#18222e;}}"
+                f"QPushButton:checked{{border:2px solid {pal['accent']};font-weight:700;}}")
+            b.clicked.connect(lambda _f=False, n=name: self._pick_theme(n))
+            self.theme_group.addButton(b)
+            th.addWidget(b)
+            self._theme_btns[name] = b
+            if name == saved_theme:
+                b.setChecked(True)
+        gp.addLayout(th, 0, 1)
+        gp.addWidget(QLabel("队名 / 呼号"), 1, 0)
+        self.ed_team = QLineEdit(self.cfg.get("ui", "team_name", "飞镖组"))
+        self.ed_team.setMaxLength(16)
+        self.ed_team.textChanged.connect(self._on_team_edited)
+        gp.addWidget(self.ed_team, 1, 1)
+        hint2 = QLabel("主题点击即时生效；队名显示在侧栏与标题栏；点“保存设置”后持久化")
+        hint2.setObjectName("PageHint")
+        gp.addWidget(hint2, 2, 0, 1, 2)
+        pers_card.body.addLayout(gp)
+        row2.addWidget(pers_card, 1)
+        row2.addStretch(1)
+        root.addLayout(row2)
+
         bottom = QHBoxLayout()
         bottom.addStretch(1)
         btn_save = QPushButton("保存设置")
@@ -164,6 +212,19 @@ class SettingsPage(QWidget):
         if not self.cmb_port.count():
             self.cmb_port.setEditText("无可用串口")
 
+    def _on_team_edited(self, text: str) -> None:
+        """队名即时生效：先写内存 cfg 再通知主窗口（持久化在保存时统一落盘）。"""
+        self.cfg.set("ui", "team_name", text.strip() or "飞镖组")
+        self.personalization_changed.emit()
+
+    def _pick_theme(self, name: str) -> None:
+        """切换强调色主题，全应用即时生效（重启前可随意预览）。"""
+        theme.apply_theme(name)
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(theme.QSS)      # 覆盖命令面板等独立窗口
+        self.personalization_changed.emit()   # 主窗口重刷自己的样式表
+
     def _save(self) -> None:
         port = self.cmb_port.currentData() or self.cmb_port.currentText().split("  ·  ")[0]
         self.cfg.set("serial", "port", port)
@@ -174,6 +235,10 @@ class SettingsPage(QWidget):
         self.cfg.set("ui", "confirm_fire", self.chk_confirm_fire.isChecked())
         self.cfg.set("safety", "auto_estop_on_close", self.chk_estop_close.isChecked())
         self.cfg.set("safety", "require_selfcheck", self.chk_require_check.isChecked())
+        for name, b in self._theme_btns.items():
+            if b.isChecked():
+                self.cfg.set("ui", "theme", name)
+        self.cfg.set("ui", "team_name", self.ed_team.text().strip() or "飞镖组")
         self.cfg.save()
         QMessageBox.information(self, "已保存", "设置已写入 config/settings.json")
 
