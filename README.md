@@ -41,6 +41,10 @@ RoboMaster 飞镖系统的调试与赛场控制台。PySide6 桌面应用 + 可�
 |---|---|
 | ![发射记录](docs/images/shots.png) | ![通信监视](docs/images/monitor.png) |
 
+| 参数调校 | 赛前自检 | 协议说明 |
+|---|---|---|
+| ![参数调校](docs/images/params.png) | ![赛前自检](docs/images/selfcheck.png) | ![协议说明](docs/images/protocol.png) |
+
 ---
 
 ## 核心能力
