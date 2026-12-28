@@ -8,7 +8,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -21,7 +20,7 @@ from PySide6.QtWidgets import (
 from ...core.config import CALIB_PATH, LOG_DIR, ROOT, SETTINGS_PATH
 from ...core.controller import Controller
 from ...core.transport import available_ports
-from ..widgets import Card
+from ..widgets import Card, DragSpinBox
 
 
 class SettingsPage(QWidget):
@@ -83,7 +82,7 @@ class SettingsPage(QWidget):
         g2 = QGridLayout()
         g2.setSpacing(8)
         g2.addWidget(QLabel("波形默认时间窗"), 0, 0)
-        self.spin_win = QDoubleSpinBox()
+        self.spin_win = DragSpinBox()
         self.spin_win.setRange(2.0, 120.0)
         self.spin_win.setSuffix(" s")
         self.spin_win.setValue(float(self.cfg.get("ui", "wave_window_s", 20.0)))

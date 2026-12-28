@@ -9,7 +9,6 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDoubleSpinBox,
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
@@ -23,6 +22,7 @@ from PySide6.QtWidgets import (
 from ...core.controller import Controller
 from ...core.model import WAVE_CHANNELS, EventRecord
 from ..theme import C
+from ..widgets import DragSpinBox
 
 pg.setConfigOptions(antialias=True)
 pg.setConfigOption("background", "#0d1319")
@@ -63,7 +63,7 @@ class WaveformPage(QWidget):
         bar = QHBoxLayout()
         bar.setSpacing(8)
         bar.addWidget(QLabel("时间窗"))
-        self.spin_win = QDoubleSpinBox()
+        self.spin_win = DragSpinBox()
         self.spin_win.setRange(2.0, 120.0)
         self.spin_win.setValue(float(self.ctl.cfg.get("ui", "wave_window_s", 20.0)))
         self.spin_win.setSingleStep(5.0)

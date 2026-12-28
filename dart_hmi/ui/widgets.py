@@ -1,7 +1,7 @@
 """通用控件：页面头、卡片、KPI、仪表条、指示灯、流程条、表格助手。"""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -329,6 +329,8 @@ class _DragValueMixin:
             if not self._dragging:          # 没拖动 = 单击，按落点放光标，便于只改一位数字
                 le = self.lineEdit()
                 le.setCursorPosition(le.cursorPositionAt(le.mapFrom(self, ev.position().toPoint())))
+            else:
+                self.dragReleased.emit()    # 松手后一次性提交（避免拖动过程刷屏下发）
             self._drag_x = None
             self._dragging = False
             ev.accept()
@@ -339,6 +341,8 @@ class _DragValueMixin:
 class DragSpinBox(_DragValueMixin, QDoubleSpinBox):
     """可拖动调值的浮点数值框。"""
 
+    dragReleased = Signal()
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._init_drag()
@@ -346,6 +350,8 @@ class DragSpinBox(_DragValueMixin, QDoubleSpinBox):
 
 class DragSpinBoxInt(_DragValueMixin, QSpinBox):
     """可拖动调值的整数数值框。"""
+
+    dragReleased = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)

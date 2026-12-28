@@ -6,7 +6,6 @@ import time
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
-    QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -30,7 +29,7 @@ from ...core.match import (
 )
 from ...core.model import EventRecord
 from ..theme import C
-from ..widgets import Card, Kpi, StatusPill
+from ..widgets import Card, DragSpinBox, Kpi, StatusPill
 
 # 场地元素坐标（米，原点在己方左下角）
 POS_BASE_OWN = (1.0, 5.8, 2.2, 3.4)        # x, y, w, h
@@ -432,8 +431,8 @@ class ScenePage(QWidget):
         self._on_target_clicked(P.Target.SENTRY_POST)
         self._update_tactic()
 
-    def _time_spin(self, start: float, end: float) -> QDoubleSpinBox:
-        sp = QDoubleSpinBox()
+    def _time_spin(self, start: float, end: float) -> DragSpinBox:
+        sp = DragSpinBox()
         sp.setRange(0, 420)
         sp.setDecimals(0)
         sp.setSingleStep(10)

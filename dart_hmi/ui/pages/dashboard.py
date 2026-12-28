@@ -4,7 +4,6 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QComboBox,
-    QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -19,7 +18,7 @@ from PySide6.QtWidgets import (
 from ...core import protocol as P
 from ...core.controller import Controller
 from ..theme import LEVEL_COLORS, C
-from ..widgets import Card, Kpi, Led, Meter, StatusPill, StepBar
+from ..widgets import Card, DragSpinBox, Kpi, Led, Meter, StatusPill, StepBar
 
 
 class DashboardPage(QWidget):
@@ -119,13 +118,13 @@ class DashboardPage(QWidget):
         self.cmb_target = QComboBox()
         for k, v in P.TARGET_NAMES.items():
             self.cmb_target.addItem(f"{v}", k)
-        self.spin_dist = QDoubleSpinBox()
+        self.spin_dist = DragSpinBox()
         self.spin_dist.setRange(1.0, 40.0)
         self.spin_dist.setSingleStep(0.1)
         self.spin_dist.setDecimals(2)
         self.spin_dist.setSuffix(" m")
         self.spin_dist.setValue(16.0)
-        self.spin_yaw = QDoubleSpinBox()
+        self.spin_yaw = DragSpinBox()
         self.spin_yaw.setRange(-25.0, 25.0)
         self.spin_yaw.setSingleStep(0.05)
         self.spin_yaw.setDecimals(3)
@@ -147,7 +146,7 @@ class DashboardPage(QWidget):
 
         trow2 = QHBoxLayout()
         trow2.setSpacing(8)
-        self.spin_manual = QDoubleSpinBox()
+        self.spin_manual = DragSpinBox()
         self.spin_manual.setRange(0.0, 80.0)
         self.spin_manual.setSingleStep(0.5)
         self.spin_manual.setDecimals(2)

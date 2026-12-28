@@ -11,14 +11,12 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
     QPushButton,
-    QSpinBox,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -30,7 +28,7 @@ from ...core.controller import Controller
 from ...core.model import EventRecord
 from ...core.report import group_stats, quality_of, write_calibration_report
 from ..theme import C
-from ..widgets import Card, PageHeader, make_table
+from ..widgets import Card, DragSpinBox, DragSpinBoxInt, PageHeader, make_table
 
 pg.setConfigOptions(antialias=True)
 
@@ -73,7 +71,7 @@ class CalibrationPage(QWidget):
         g = QGridLayout()
         g.setSpacing(8)
         g.addWidget(QLabel("目标距离"), 0, 0)
-        self.spin_dist = QDoubleSpinBox()
+        self.spin_dist = DragSpinBox()
         self.spin_dist.setRange(1.0, 40.0)
         self.spin_dist.setDecimals(2)
         self.spin_dist.setSingleStep(0.1)
@@ -82,7 +80,7 @@ class CalibrationPage(QWidget):
         g.addWidget(self.spin_dist, 0, 1)
 
         g.addWidget(QLabel("设定拉力"), 0, 2)
-        self.spin_tension = QDoubleSpinBox()
+        self.spin_tension = DragSpinBox()
         self.spin_tension.setRange(0.0, 80.0)
         self.spin_tension.setDecimals(2)
         self.spin_tension.setSingleStep(0.5)
@@ -153,7 +151,7 @@ class CalibrationPage(QWidget):
         rrow = QHBoxLayout()
         rrow.setSpacing(8)
         rrow.addWidget(QLabel("采样发数"))
-        self.spin_n = QSpinBox()
+        self.spin_n = DragSpinBoxInt()
         self.spin_n.setRange(1, 10)
         self.spin_n.setValue(3)
         rrow.addWidget(self.spin_n)

@@ -9,7 +9,6 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
-    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -27,6 +26,7 @@ from ...core.controller import Controller
 from ...core.model import EventRecord
 from ...core.params import GROUPS, PARAM_BY_ID, PARAMS, by_group
 from ..theme import C
+from ..widgets import DragSpinBox
 
 
 class ParamPage(QWidget):
@@ -35,7 +35,7 @@ class ParamPage(QWidget):
     def __init__(self, ctl: Controller, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.ctl = ctl
-        self._spins: dict[int, QDoubleSpinBox] = {}
+        self._spins: dict[int, DragSpinBox] = {}
         self._items: dict[int, QTreeWidgetItem] = {}
         self._updating = False
         self._build()
@@ -50,7 +50,7 @@ class ParamPage(QWidget):
 
         title = QLabel("参数调校")
         title.setObjectName("PageTitle")
-        hint = QLabel("直接对下位机在线读写参数；黄色为未同步改动，写入后需“存 Flash”才能掉电保持")
+        hint = QLabel("直接对下位机在线读写参数；数值可左右拖动微调，黄色为未同步改动，写入后需“存 Flash”才能掉电保持")
         hint.setObjectName("PageHint")
         root.addWidget(title)
         root.addWidget(hint)
@@ -136,7 +136,7 @@ class ParamPage(QWidget):
                 item.setForeground(0, QColor(C["text"]))
                 item.setForeground(4, QColor(C["text_faint"]))
                 item.setForeground(3, QColor(C["text_faint"]))
-                spin = QDoubleSpinBox()
+                spin = DragSpinBox()
                 spin.setRange(p.vmin, p.vmax)
                 spin.setSingleStep(p.step)
                 spin.setDecimals(p.decimals)
@@ -145,7 +145,9 @@ class ParamPage(QWidget):
                 spin.setFrame(False)
                 spin.setStyleSheet(
                     "QDoubleSpinBox{background:transparent;border:none;color:#d8e2ee;}")
-                spin.valueChanged.connect(lambda v, pid=p.id: self._on_edit(pid, v))
+                spin.valueChanged.connect(
+                    lambda v, pid=p.id, s=spin: self._on_edit(pid, v, dragging=s._dragging))
+                spin.dragReleased.connect(lambda pid=p.id, s=spin: self._on_edit(pid, s.value()))
                 top.addChild(item)          # 必须先入树，setItemWidget 才生效
                 self.tree.setItemWidget(item, self.COL_VAL, spin)
                 self._spins[p.id] = spin
@@ -153,10 +155,12 @@ class ParamPage(QWidget):
             top.setExpanded(group in ("Yaw 控制", "储能与拉力"))
 
     # ------------------------------------------------------------------ 交互
-    def _on_edit(self, pid: int, value: float) -> None:
+    def _on_edit(self, pid: int, value: float, dragging: bool = False) -> None:
         if self._updating:
             return
         self._update_state(pid)
+        if dragging:                 # 拖动中只标脏，松手后再下发
+            return
         if self.chk_auto.isChecked() and self.ctl.connected:
             self.ctl.set_param(pid, value)
             self._items[pid].setText(self.COL_STATE, "已下发")
