@@ -1,0 +1,336 @@
+"""主窗口：侧边导航 + 顶部链路/急停 + 页面栈 + 状态栏。"""
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QButtonGroup, QComboBox, QCheckBox, QHBoxLayout, QLabel, QMainWindow,
+    QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from ..core import protocol as P
+from ..core.config import AppConfig, LOG_DIR, ensure_dirs
+from ..core.controller import Controller
+from ..core.transport import available_ports
+from .pages.ballistic import BallisticPage
+from .pages.calibration import CalibrationPage
+from .pages.dashboard import DashboardPage
+from .pages.monitor import MonitorPage
+from .pages.parameters import ParamPage
+from .pages.protocol_doc import ProtocolPage
+from .pages.scene import ScenePage
+from .pages.selfcheck import SelfCheckPage
+from .pages.settings import SettingsPage
+from .pages.shots import ShotsPage
+from .pages.waveform import WaveformPage
+from .theme import C, QSS
+from .widgets import Led, StatusPill
+
+NAV = [
+    ("总览", DashboardPage),
+    ("赛场场景", ScenePage),
+    ("三维弹道", BallisticPage),
+    ("实时波形", WaveformPage),
+    ("参数调校", ParamPage),
+    ("标定拟合", CalibrationPage),
+    ("发射记录", ShotsPage),
+    ("赛前自检", SelfCheckPage),
+    ("通信监视", MonitorPage),
+    ("协议说明", ProtocolPage),
+    ("系统设置", SettingsPage),
+]
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        ensure_dirs()
+        self.cfg = AppConfig()
+        self.ctl = Controller(self.cfg, self)
+        self.setWindowTitle("飞镖机器人上位机  ·  DART HMI")
+        self.resize(1560, 940)
+        self.setStyleSheet(QSS)
+        self._build()
+
+        self.ctl.link_changed.connect(self._on_link_changed)
+        self.ctl.latency_changed.connect(self._on_latency)
+        self.ctl.event.connect(self._on_event)
+        self.ctl.link_lost.connect(self._on_link_lost)
+        self.ctl.version_info.connect(lambda v: self.lbl_ver.setText(v))
+
+        self._ui_timer = QTimer(self)
+        self._ui_timer.setInterval(200)
+        self._ui_timer.timeout.connect(self._refresh_status)
+        self._ui_timer.start()
+
+        for keys, slot in (
+            ("Ctrl+E", self._estop),
+            ("Ctrl+F", self._quick_fire),
+            ("Ctrl+R", self._toggle_connection),
+        ):
+            sc = QShortcut(QKeySequence(keys), self)
+            sc.activated.connect(slot)
+
+    # ------------------------------------------------------------------ 构建
+    def _build(self) -> None:
+        root = QWidget()
+        root.setObjectName("Root")
+        self.setCentralWidget(root)
+        lay = QHBoxLayout(root)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        lay.addWidget(self._build_sidebar())
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(self._build_topbar())
+
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("PageArea")
+        for _name, cls in NAV:
+            page = cls() if cls is ProtocolPage else cls(self.ctl)
+            self.stack.addWidget(page)
+        right.addWidget(self.stack, 1)
+        lay.addLayout(right, 1)
+
+        self._build_statusbar()
+
+    def _build_sidebar(self) -> QWidget:
+        side = QWidget()
+        side.setObjectName("Sidebar")
+        side.setFixedWidth(186)
+        v = QVBoxLayout(side)
+        v.setContentsMargins(0, 16, 0, 12)
+        v.setSpacing(2)
+
+        brand = QLabel("DART HMI")
+        f = QFont()
+        f.setPointSize(13)
+        f.setBold(True)
+        brand.setFont(f)
+        brand.setStyleSheet(f"color:{C['accent']}; padding-left:16px; letter-spacing:2px;")
+        sub = QLabel("飞镖机器人上位机")
+        sub.setStyleSheet(f"color:{C['text_faint']}; font-size:11px; padding-left:16px; padding-bottom:8px;")
+        v.addWidget(brand)
+        v.addWidget(sub)
+
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        for i, (name, _cls) in enumerate(NAV):
+            btn = QPushButton(name)
+            btn.setObjectName("Nav")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            if i == 0:
+                btn.setChecked(True)
+            btn.clicked.connect(lambda _c=False, idx=i: self.stack.setCurrentIndex(idx))
+            self.nav_group.addButton(btn, i)
+            v.addWidget(btn)
+
+        v.addStretch(1)
+
+        tip = QLabel("Ctrl+E 急停   Ctrl+F 发射\nCtrl+R 连接/断开")
+        tip.setStyleSheet(f"color:{C['text_faint']}; font-size:10px; padding-left:16px;")
+        v.addWidget(tip)
+
+        ver = QLabel("v1.0.0  ·  协议 v1")
+        ver.setStyleSheet(f"color:{C['text_faint']}; font-size:10px; padding-left:16px;")
+        v.addWidget(ver)
+        return side
+
+    def _build_topbar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("TopBar")
+        bar.setFixedHeight(58)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(16, 8, 16, 8)
+        h.setSpacing(8)
+
+        self.cmb_port = QComboBox()
+        self.cmb_port.setEditable(True)
+        self.cmb_port.setMinimumWidth(220)
+        self.cmb_port.setToolTip("串口设备，可直接输入如 COM5")
+        self._fill_ports()
+        h.addWidget(QLabel("端口"))
+        h.addWidget(self.cmb_port)
+
+        self.cmb_baud = QComboBox()
+        for b in (115200, 460800, 921600, 1500000, 2000000):
+            self.cmb_baud.addItem(str(b), b)
+        idx = self.cmb_baud.findData(self.cfg.get("serial", "baud", 921600))
+        self.cmb_baud.setCurrentIndex(max(0, idx))
+        self.cmb_baud.setFixedWidth(96)
+        h.addWidget(self.cmb_baud)
+
+        self.chk_sim = QCheckBox("模拟")
+        self.chk_sim.setChecked(bool(self.cfg.get("serial", "simulated", True)))
+        self.chk_sim.setToolTip("无硬件时使用内置模拟下位机，可完整演示全部功能")
+        h.addWidget(self.chk_sim)
+
+        self.btn_conn = QPushButton("连接")
+        self.btn_conn.setObjectName("Primary")
+        self.btn_conn.setFixedWidth(88)
+        self.btn_conn.clicked.connect(self._toggle_connection)
+        h.addWidget(self.btn_conn)
+
+        h.addSpacing(10)
+        self.led_link = Led(C["text_faint"], 10)
+        h.addWidget(self.led_link)
+        self.lbl_link = QLabel("未连接")
+        self.lbl_link.setStyleSheet(f"color:{C['text_dim']};")
+        h.addWidget(self.lbl_link)
+        self.lbl_lat = QLabel("")
+        self.lbl_lat.setStyleSheet(f"color:{C['text_faint']}; font-size:11px;")
+        h.addWidget(self.lbl_lat)
+
+        h.addStretch(1)
+
+        self.pill_state = StatusPill("待机", C["text_dim"])
+        h.addWidget(self.pill_state)
+
+        self.cmb_mode = QComboBox()
+        for k, v in P.MODE_NAMES.items():
+            self.cmb_mode.addItem(f"{v}", k)
+        self.cmb_mode.setCurrentIndex(2)
+        self.cmb_mode.setFixedWidth(92)
+        self.cmb_mode.currentIndexChanged.connect(
+            lambda: self.ctl.set_mode(self.cmb_mode.currentData()) if self.ctl.connected else None)
+        h.addWidget(self.cmb_mode)
+
+        self.btn_estop = QPushButton("急  停")
+        self.btn_estop.setObjectName("Estop")
+        self.btn_estop.setFixedHeight(40)
+        self.btn_estop.setToolTip("立即关断负载并进入急停状态（Ctrl+E）")
+        self.btn_estop.clicked.connect(self._estop)
+        h.addWidget(self.btn_estop)
+        return bar
+
+    def _build_statusbar(self) -> None:
+        sb = self.statusBar()
+        self.sb_msg = QLabel("就绪")
+        self.sb_msg.setStyleSheet(f"color:{C['text_dim']}; padding-left:8px;")
+        sb.addWidget(self.sb_msg, 1)
+        self.sb_left = QLabel("")
+        self.sb_left.setStyleSheet(f"color:{C['text_faint']}; padding-right:14px;")
+        sb.addPermanentWidget(self.sb_left)
+        self.lbl_ver = QLabel("MCU --")
+        self.lbl_ver.setStyleSheet(f"color:{C['text_faint']}; padding-right:14px;")
+        sb.addPermanentWidget(self.lbl_ver)
+
+    # ------------------------------------------------------------------ 串口
+    def _fill_ports(self) -> None:
+        self.cmb_port.clear()
+        for dev, desc in available_ports():
+            self.cmb_port.addItem(f"{dev}  ·  {desc}", dev)
+        saved = self.cfg.get("serial", "port", "")
+        if saved:
+            self.cmb_port.setCurrentText(saved)
+
+    def _toggle_connection(self) -> None:
+        if self.ctl.link.is_open:
+            if self.cfg.get("safety", "auto_estop_on_close", True) and self.ctl.connected:
+                self.ctl.estop()
+            self.ctl.close()
+            return
+        sim = self.chk_sim.isChecked()
+        port = self.cmb_port.currentData() or self.cmb_port.currentText().split("  ·  ")[0].strip()
+        baud = self.cmb_baud.currentData()
+        if not sim and not port:
+            QMessageBox.warning(self, "缺少端口", "请选择串口，或勾选“模拟”使用内置下位机")
+            return
+        self.cfg.set("serial", "port", port)
+        self.cfg.set("serial", "baud", baud)
+        self.cfg.set("serial", "simulated", sim)
+        self.cfg.save()
+        self.btn_conn.setText("连接中…")
+        self.btn_conn.setEnabled(False)
+        self.ctl.open(sim, port, baud)
+
+    def _on_link_changed(self, ok: bool, name: str) -> None:
+        self.btn_conn.setEnabled(True)
+        self.btn_conn.setText("断开" if ok else "连接")
+        self.btn_conn.setObjectName("Danger" if ok else "Primary")
+        self.btn_conn.style().unpolish(self.btn_conn)
+        self.btn_conn.style().polish(self.btn_conn)
+        if ok:
+            self.led_link.set_color(C["ok"])
+            self.lbl_link.setText(f"已连接  {name}")
+            self.lbl_link.setStyleSheet(f"color:{C['text']};")
+            self.sb_msg.setText(f"已连接：{name}")
+            self.cmb_mode.setEnabled(True)
+        else:
+            self.led_link.set_color(C["danger"])
+            self.lbl_link.setText("未连接")
+            self.lbl_link.setStyleSheet(f"color:{C['text_dim']};")
+            self.lbl_lat.setText("")
+            self.pill_state.set_state("离线", C["text_dim"])
+            self.sb_msg.setText(f"已断开：{name}")
+
+    def _on_latency(self, ms: float) -> None:
+        self.lbl_lat.setText(f"{ms:.0f} ms")
+
+    def _on_event(self, ev) -> None:
+        self.sb_msg.setText(f"{ev.time_str}  {ev.text}")
+        if ev.level >= 3:
+            self.sb_msg.setStyleSheet(f"color:{C['danger']}; padding-left:8px;")
+        elif ev.level == 2:
+            self.sb_msg.setStyleSheet(f"color:{C['warn']}; padding-left:8px;")
+        else:
+            self.sb_msg.setStyleSheet(f"color:{C['text_dim']}; padding-left:8px;")
+
+    def _on_link_lost(self) -> None:
+        self.sb_msg.setText("遥测超时：下位机可能已断电或串口断开")
+        self.sb_msg.setStyleSheet(f"color:{C['danger']}; padding-left:8px;")
+
+    # ------------------------------------------------------------------ 动作
+    def _estop(self) -> None:
+        if not self.ctl.connected:
+            self.sb_msg.setText("未连接，急停指令未发送")
+            return
+        self.ctl.estop()
+        self.sb_msg.setText("已下发急停")
+        self.sb_msg.setStyleSheet(f"color:{C['danger']}; padding-left:8px;")
+
+    def _quick_fire(self) -> None:
+        if not self.ctl.connected:
+            return
+        if self.cfg.get("ui", "confirm_fire", True):
+            ans = QMessageBox.question(self, "确认发射", "确认执行发射？",
+                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                return
+        self.ctl.action(P.Action.FIRE)
+
+    # ------------------------------------------------------------------ 刷新
+    def _refresh_status(self) -> None:
+        tm = self.ctl.last_telemetry
+        if self.ctl.connected:
+            color = P.STATE_COLORS.get(tm.state, C["text_dim"])
+            self.pill_state.set_state(tm.state_name, color)
+            rate = self.ctl.wave.sample_rate()
+            self.sb_left.setText(
+                f"遥测 {rate:.0f} Hz   ·   帧 {self.ctl.link.rx_bytes / 1024:.1f}/{self.ctl.link.tx_bytes / 1024:.1f} KB"
+                f"   ·   日志 {LOG_DIR.name}")
+            self.lbl_lat.setText(f"{self.ctl.latency_ms:.0f} ms")
+            self.lbl_lat.setStyleSheet(
+                f"color:{C['ok'] if self.ctl.latency_ms < 50 else C['warn']}; font-size:11px;")
+        else:
+            self.sb_left.setText(f"日志目录 {LOG_DIR}")
+
+    # ------------------------------------------------------------------ 关闭
+    def closeEvent(self, ev) -> None:  # noqa: N802
+        if self.ctl.connected and self.cfg.get("safety", "auto_estop_on_close", True):
+            self.ctl.estop()
+            time.sleep(0.05)
+        for i in range(self.stack.count()):
+            w = self.stack.widget(i)
+            if isinstance(w, WaveformPage):
+                self.cfg.set("ui", "wave_window_s", w.spin_win.value())
+                break
+        self.cfg.save()
+        self.ctl.close()
+        super().closeEvent(ev)
