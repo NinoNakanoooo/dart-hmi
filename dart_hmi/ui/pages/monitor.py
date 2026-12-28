@@ -1,19 +1,32 @@
-"""通信监视：原始帧、统计、自定义发送。"""
+"""通信监视：原始帧、统计、自定义发送、会话录制与回放。"""
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ...core import protocol as P
+from ...core.config import LOG_DIR
 from ...core.controller import Controller
+from ..replay import ReplayPlayer
 from ..theme import C
-from ..widgets import Card, Kpi
+from ..widgets import Card, Kpi, PageHeader, make_table
 
 
 class MonitorPage(QWidget):
@@ -24,9 +37,15 @@ class MonitorPage(QWidget):
         self.ctl = ctl
         self.paused = False
         self._queue: list[P.Frame] = []
+        self._replay_name = ""
+        self.player = ReplayPlayer(self)
         self._build()
         ctl.raw_frame.connect(self._on_frame)
         ctl.link_changed.connect(lambda *_: self._refresh_stats())
+
+        self.player.frames_due.connect(self.ctl.inject_frames)
+        self.player.progress.connect(self._on_replay_progress)
+        self.player.finished.connect(self._on_replay_finished)
 
         self._timer = QTimer(self)
         self._timer.setInterval(120)
@@ -38,26 +57,23 @@ class MonitorPage(QWidget):
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(10)
 
-        head = QHBoxLayout()
-        title = QLabel("通信监视")
-        title.setObjectName("PageTitle")
-        head.addWidget(title)
-        head.addStretch(1)
+        head = PageHeader("通信监视", "帧格式 AA 55 | LEN | CMD | SEQ | PAYLOAD | CRC16；"
+                                    "录制会保存双向原始帧，可离线原样回放")
         self.chk_telemetry = QCheckBox("显示遥测帧")
-        head.addWidget(self.chk_telemetry)
+        head.add_action(self.chk_telemetry)
         self.chk_noise = QCheckBox("显示心跳/延迟帧")
         self.chk_noise.setToolTip("心跳与 PING/PONG 每 100 ms~1 s 一次，默认隐藏以免刷屏")
-        head.addWidget(self.chk_noise)
+        head.add_action(self.chk_noise)
         self.btn_pause = QPushButton("暂停")
         self.btn_pause.setCheckable(True)
         self.btn_pause.setFixedWidth(64)
         self.btn_pause.toggled.connect(self._on_pause)
-        head.addWidget(self.btn_pause)
+        head.add_action(self.btn_pause)
         btn_clear = QPushButton("清空")
         btn_clear.setObjectName("Ghost")
         btn_clear.clicked.connect(self._clear)
-        head.addWidget(btn_clear)
-        root.addLayout(head)
+        head.add_action(btn_clear)
+        root.addWidget(head)
 
         kpis = QHBoxLayout()
         kpis.setSpacing(12)
@@ -70,21 +86,51 @@ class MonitorPage(QWidget):
             kpis.addWidget(k, 1)
         root.addLayout(kpis)
 
+        rec = Card("会话录制 / 回放")
+        rrow = QHBoxLayout()
+        rrow.setSpacing(8)
+        self.btn_record = QPushButton("● 开始录制")
+        self.btn_record.setCheckable(True)
+        self.btn_record.setToolTip("把收发原始帧写入 logs/session_*.dartrec.jsonl，可离线原样回放")
+        self.btn_record.toggled.connect(self._toggle_record)
+        rrow.addWidget(self.btn_record)
+        self.lbl_record = QLabel("未录制")
+        self.lbl_record.setObjectName("PageHint")
+        rrow.addWidget(self.lbl_record)
+        rrow.addSpacing(16)
+        btn_open = QPushButton("打开录制…")
+        btn_open.setObjectName("Ghost")
+        btn_open.clicked.connect(self._open_recording)
+        rrow.addWidget(btn_open)
+        self.btn_play = QPushButton("▶ 回放")
+        self.btn_play.setCheckable(True)
+        self.btn_play.setEnabled(False)
+        self.btn_play.toggled.connect(self._toggle_replay)
+        rrow.addWidget(self.btn_play)
+        rrow.addWidget(QLabel("倍速"))
+        self.cmb_speed = QComboBox()
+        self.cmb_speed.addItems(["0.5×", "1×", "2×", "4×"])
+        self.cmb_speed.setCurrentIndex(1)
+        self.cmb_speed.currentIndexChanged.connect(
+            lambda i: setattr(self.player, "speed", [0.5, 1.0, 2.0, 4.0][i]))
+        rrow.addWidget(self.cmb_speed)
+        btn_stop_replay = QPushButton("停止回放")
+        btn_stop_replay.setObjectName("Ghost")
+        btn_stop_replay.clicked.connect(self._stop_replay)
+        rrow.addWidget(btn_stop_replay)
+        rrow.addStretch(1)
+        self.lbl_replay = QLabel("未载入录制")
+        self.lbl_replay.setObjectName("PageHint")
+        rrow.addWidget(self.lbl_replay)
+        rec.body.addLayout(rrow)
+        root.addWidget(rec)
+
         body = QHBoxLayout()
         body.setSpacing(12)
 
         table_card = Card("原始帧")
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["时间", "方向", "命令", "SEQ", "LEN", "负载 HEX"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
-        self.table.setColumnWidth(0, 92)
-        self.table.setColumnWidth(1, 54)
-        self.table.setColumnWidth(2, 96)
-        self.table.setColumnWidth(3, 54)
-        self.table.setColumnWidth(4, 54)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table = make_table(["时间", "方向", "命令", "SEQ", "LEN", "负载 HEX"],
+                                widths=[92, 54, 96, 54, 54])
         self.table.setStyleSheet("font-family:'Cascadia Mono','Consolas',monospace; font-size:11px;")
         table_card.body.addWidget(self.table)
         body.addWidget(table_card, 5)
@@ -229,6 +275,23 @@ class MonitorPage(QWidget):
         self.stat_labels["遥测帧"].setText(str(self._n_tel))
         self.stat_labels["发射报告"].setText(str(self._n_shot))
 
+        # 录制状态可能由命令面板 / 关闭流程改变，这里统一把按钮与文本拉回真实状态
+        active = self.ctl.recorder.active
+        if self.btn_record.isChecked() != active:
+            self.btn_record.blockSignals(True)
+            self.btn_record.setChecked(active)
+            self.btn_record.setText("■ 停止录制" if active else "● 开始录制")
+            self.btn_record.setObjectName("Danger" if active else "")
+            self.btn_record.style().unpolish(self.btn_record)
+            self.btn_record.style().polish(self.btn_record)
+            self.btn_record.blockSignals(False)
+            if not active:
+                self.lbl_record.setText("已停止录制")
+        if active:
+            self.lbl_record.setText(self.ctl.recorder.summary())
+        if self.ctl.replaying:
+            self.k_lat.set("—", "回放不计延迟", C["text_dim"])
+
     def _on_pause(self, paused: bool) -> None:
         self.paused = paused
         self.btn_pause.setText("继续" if paused else "暂停")
@@ -249,3 +312,76 @@ class MonitorPage(QWidget):
             return
         self.ctl.send_raw(cmd, raw)
         self.lbl_send.setText(f"已发送 CMD=0x{cmd:02X}  负载 {len(raw)} 字节")
+
+    # ------------------------------------------------------------- 录制 / 回放
+    def _toggle_record(self, on: bool) -> None:
+        if on:
+            path = self.ctl.record_start()
+            if path is None:
+                self.btn_record.setChecked(False)
+                return
+            self.btn_record.setText("■ 停止录制")
+            self.btn_record.setObjectName("Danger")
+            self.lbl_record.setText(f"→ {path.name}")
+        else:
+            if not self.ctl.recorder.active:
+                return
+            path = self.ctl.record_stop()
+            self.btn_record.setText("● 开始录制")
+            self.btn_record.setObjectName("")
+            self.lbl_record.setText(f"已保存 {path.name}" if path else "未录制")
+        self.btn_record.style().unpolish(self.btn_record)
+        self.btn_record.style().polish(self.btn_record)
+
+    def _open_recording(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "打开会话录制", str(LOG_DIR), "DART HMI 录制 (*.jsonl);;所有文件 (*)")
+        if not path:
+            return
+        if self.ctl.link.is_open:
+            ans = QMessageBox.question(
+                self, "回放前断开", "回放会接管界面数据，是否断开当前串口连接？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                return
+            self.ctl.close()
+        try:
+            info = self.player.load(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "无法打开录制", str(exc))
+            return
+        self._replay_name = Path(path).name
+        self.btn_play.setEnabled(True)
+        self.lbl_replay.setToolTip(path)
+        self.lbl_replay.setText(f"{Path(path).name} · {info.frames} 帧 · {info.duration:.1f} s")
+        self.btn_play.setChecked(True)          # 载入即开始回放
+
+    def _toggle_replay(self, on: bool) -> None:
+        if on:
+            if not self.player.loaded:
+                self.btn_play.setChecked(False)
+                return
+            self.ctl.begin_replay(f"回放 {self._replay_name}")
+            self.player.play()
+            self.btn_play.setText("⏸ 暂停")
+        else:
+            self.player.pause()
+            self.btn_play.setText("▶ 回放")
+
+    def _stop_replay(self) -> None:
+        self.player.stop()
+        self.btn_play.setChecked(False)
+        if self.ctl.replaying:
+            self.ctl.end_replay("回放已停止")
+        if self.player.loaded:
+            self.lbl_replay.setText(f"回放已停止 · {self.player.info.frames if self.player.info else 0} 帧")
+
+    def _on_replay_progress(self, t: float, total: float) -> None:
+        pct = (t / total * 100.0) if total > 0 else 0.0
+        self.lbl_replay.setText(f"回放 {t:6.1f} / {total:.1f} s · {pct:.0f}%")
+
+    def _on_replay_finished(self) -> None:
+        self.btn_play.setChecked(False)
+        if self.ctl.replaying:
+            self.ctl.end_replay("回放结束")
+        self.lbl_replay.setText("回放结束 · 可拖动重播或打开其他录制")

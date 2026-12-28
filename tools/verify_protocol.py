@@ -5,7 +5,7 @@ import time
 sys.path.insert(0, r"C:\Users\12440\Documents\Trae-CN\temp_20261228_01")
 
 from dart_hmi.core import protocol as P
-from dart_hmi.core.params import PARAMS, defaults
+from dart_hmi.core.params import PARAMS
 from dart_hmi.core.simulator import SimulatedDevice
 
 
@@ -126,6 +126,7 @@ check("标定已写入下位机", abs(dev.params[700] - 1.32) < 1e-6)
 
 # 拟合
 from dart_hmi.core.calibration import CalibPoint, fit
+
 cp = [CalibPoint(12.0, 23.5, 2, 3), CalibPoint(16.0, 29.3, 1, -2),
       CalibPoint(20.0, 35.1, -3, 1), CalibPoint(25.6, 43.2, 1, 2)]
 res = fit(cp, 1)

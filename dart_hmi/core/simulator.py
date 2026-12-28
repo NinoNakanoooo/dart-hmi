@@ -63,7 +63,7 @@ class SimulatedDevice:
         self.tick_ms = 0
         self._timer = 0.0           # 当前状态内计时（秒）
         self._last = 0.0
-        self._tx_acc = 0.0
+        self._tx_acc = 1.0          # 首帧立即上报，避免上位机连接后空白等待
         self._seq = 0
         self._parser = P.FrameParser()
         self._pending: list[tuple[float, bytes]] = []   # (延迟时间, 待发帧)
@@ -494,6 +494,15 @@ class SimulatedDevice:
         self._seq += 1
         return f.to_bytes()
 
+    def advance(self, dt: float) -> None:
+        """按给定步长推进物理与状态机。
+
+        `tick()` 按真实时间调用它；测试与离线推演可以快进，不必真的等待。
+        """
+        steps = max(1, int(dt / 0.005))
+        for _ in range(steps):
+            self._physics(dt / steps)
+
     def tick(self) -> bytes:
         """按真实时间推进模型，返回本次需要回传给上位机的字节流。"""
         now = time.monotonic()
@@ -503,9 +512,7 @@ class SimulatedDevice:
         self._last = now
         self.tick_ms = int((now - self._start) * 1000)
 
-        steps = max(1, int(dt / 0.005))
-        for _ in range(steps):
-            self._physics(dt / steps)
+        self.advance(dt)
 
         out = bytearray()
         # 延迟帧

@@ -9,14 +9,18 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QFileDialog,
+    QHBoxLayout,
+    QPushButton,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ...core.controller import Controller
 from ...core.model import EventRecord
 from ..theme import C
-from ..widgets import Card, Kpi
+from ..widgets import Card, Kpi, PageHeader, make_table
 
 pg.setConfigOptions(antialias=True)
 
@@ -33,27 +37,20 @@ class ShotsPage(QWidget):
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(10)
 
-        head = QHBoxLayout()
-        title = QLabel("发射记录")
-        title.setObjectName("PageTitle")
-        head.addWidget(title)
-        head.addStretch(1)
-        btn_refresh = QPushButton("刷新")
-        btn_refresh.setObjectName("Ghost")
-        btn_refresh.clicked.connect(self.refresh)
-        head.addWidget(btn_refresh)
-        btn_csv = QPushButton("导出 CSV")
-        btn_csv.clicked.connect(self._export)
-        head.addWidget(btn_csv)
-        btn_clear = QPushButton("清空记录")
-        btn_clear.setObjectName("Ghost")
-        btn_clear.clicked.connect(self._clear)
-        head.addWidget(btn_clear)
-        root.addLayout(head)
-
-        hint = QLabel("验收口径：每局 4 发为 1 组，命中 ≥ 3 发（75%）视为达标；散布需小于一块装甲板宽度")
-        hint.setObjectName("PageHint")
-        root.addWidget(hint)
+        head = PageHeader(
+            "发射记录",
+            "验收口径：每局 4 发为 1 组，命中 ≥ 3 发（75%）视为达标；散布需小于一块装甲板宽度")
+        for text, slot, kind in (
+            ("刷新", self.refresh, "Ghost"),
+            ("导出 CSV", self._export, ""),
+            ("清空记录", self._clear, "Ghost"),
+        ):
+            btn = QPushButton(text)
+            if kind:
+                btn.setObjectName(kind)
+            btn.clicked.connect(slot)
+            head.add_action(btn)
+        root.addWidget(head)
 
         kpis = QHBoxLayout()
         kpis.setSpacing(12)
@@ -70,13 +67,8 @@ class ShotsPage(QWidget):
         body.setSpacing(12)
 
         table_card = Card("发射明细")
-        self.table = QTableWidget(0, 10)
-        self.table.setHorizontalHeaderLabels(
+        self.table = make_table(
             ["序号", "时间", "距离(m)", "拉力(kg)", "Yaw(°)", "X偏移", "Y偏移", "半径(mm)", "命中", "剩余"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         table_card.body.addWidget(self.table)
         body.addWidget(table_card, 5)
 
@@ -102,11 +94,7 @@ class ShotsPage(QWidget):
         right.addWidget(plot_card, 1)
 
         group_card = Card("分组达标")
-        self.gtable = QTableWidget(0, 5)
-        self.gtable.setHorizontalHeaderLabels(["组号", "发数", "命中", "命中率", "达标"])
-        self.gtable.verticalHeader().setVisible(False)
-        self.gtable.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.gtable.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.gtable = make_table(["组号", "发数", "命中", "命中率", "达标"])
         self.gtable.setMaximumHeight(170)
         group_card.body.addWidget(self.gtable)
         right.addWidget(group_card)
@@ -117,6 +105,10 @@ class ShotsPage(QWidget):
         self.refresh()
 
     # ------------------------------------------------------------------ 刷新
+    def on_show(self) -> None:
+        """页面被切到前台时补一次刷新（懒加载下首次构建不经过信号）。"""
+        self.refresh()
+
     def refresh(self) -> None:
         s = self.ctl.session
         self.k_total.set(str(s.total), f"最近 {(s.last_shot().time_str if s.last_shot() else '--')}")

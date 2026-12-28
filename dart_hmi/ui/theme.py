@@ -158,6 +158,37 @@ QTextEdit, QPlainTextEdit {{
     background: #0b1219; border: 1px solid {C['border_soft']};
     border-radius: 8px; padding: 6px; font-family: "Cascadia Mono", "Consolas", monospace;
 }}
+
+QSlider::groove:horizontal {{
+    height: 4px; background: #1b2a36; border-radius: 2px;
+}}
+QSlider::sub-page:horizontal {{ background: {C['accent']}; border-radius: 2px; }}
+QSlider::handle:horizontal {{
+    background: #dce7f2; width: 12px; height: 12px;
+    margin: -5px 0; border-radius: 6px;
+}}
+QSlider::handle:horizontal:hover {{ background: #ffffff; }}
+
+QDialog#Palette {{ background: transparent; }}
+QFrame#PalettePanel {{
+    background: #101821; border: 1px solid #2a3b4e; border-radius: 12px;
+}}
+QLineEdit#PaletteInput {{
+    background: #0b1219; border: 1px solid #263647; border-radius: 8px;
+    padding: 10px 12px; font-size: 15px;
+}}
+QLineEdit#PaletteInput:focus {{ border-color: {C['accent']}; }}
+QListWidget#PaletteList {{ background: transparent; border: none; }}
+QListWidget#PaletteList::item {{ border-radius: 8px; margin: 2px 4px; }}
+QListWidget#PaletteList::item:selected {{ background: #17323d; }}
+QLabel#PaletteTitle {{ color: #eaf2fb; font-size: 13px; font-weight: 600; }}
+QLabel#PaletteSub {{ color: {C['text_faint']}; font-size: 11px; }}
+QLabel#PaletteHint {{ color: {C['text_faint']}; font-size: 11px; }}
+QLabel#PaletteKey {{
+    color: {C['text_dim']}; background: #16212d; border: 1px solid {C['border_soft']};
+    border-radius: 4px; padding: 1px 7px; font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+}}
 """
 
 

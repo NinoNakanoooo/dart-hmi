@@ -1,13 +1,73 @@
-"""通用控件：卡片、KPI、仪表条、指示灯、流程条。"""
+"""通用控件：页面头、卡片、KPI、仪表条、指示灯、流程条、表格助手。"""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QSizePolicy,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from .theme import C
+
+
+class PageHeader(QWidget):
+    """统一页面头：标题 + 说明 + 右侧动作区，避免每页各写一套间距。"""
+
+    def __init__(self, title: str, hint: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(3)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.title = QLabel(title)
+        self.title.setObjectName("PageTitle")
+        row.addWidget(self.title)
+        row.addStretch(1)
+        self.actions = QHBoxLayout()
+        self.actions.setSpacing(8)
+        row.addLayout(self.actions)
+        lay.addLayout(row)
+
+        self.hint = QLabel(hint)
+        self.hint.setObjectName("PageHint")
+        self.hint.setWordWrap(True)
+        self.hint.setVisible(bool(hint))
+        lay.addWidget(self.hint)
+
+    def add_action(self, widget: QWidget) -> QWidget:
+        self.actions.addWidget(widget)
+        return widget
+
+
+def make_table(headers: list[str], widths: list[int] | None = None,
+               stretch_last: bool = False, parent: QWidget | None = None) -> QTableWidget:
+    """统一的只读数据表：斑马纹、无行号、不可编辑。"""
+    table = QTableWidget(0, len(headers), parent)
+    table.setHorizontalHeaderLabels(headers)
+    table.verticalHeader().setVisible(False)
+    table.setAlternatingRowColors(True)
+    table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    table.setSelectionBehavior(QAbstractItemView.SelectRows)
+    head = table.horizontalHeader()
+    if widths:
+        for i, w in enumerate(widths):
+            head.setSectionResizeMode(i, QHeaderView.Fixed)
+            table.setColumnWidth(i, w)
+        head.setSectionResizeMode(len(widths), QHeaderView.Stretch)
+    else:
+        head.setSectionResizeMode(QHeaderView.Stretch)
+    return table
 
 
 class Card(QFrame):

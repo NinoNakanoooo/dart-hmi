@@ -4,16 +4,26 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
+from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QCheckBox, QHBoxLayout, QLabel, QMainWindow,
-    QMessageBox, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..core import protocol as P
-from ..core.config import AppConfig, LOG_DIR, ensure_dirs
+from ..core.config import LOG_DIR, AppConfig, ensure_dirs
 from ..core.controller import Controller
 from ..core.transport import available_ports
+from .command_palette import Command, CommandPalette
 from .pages.ballistic import BallisticPage
 from .pages.calibration import CalibrationPage
 from .pages.dashboard import DashboardPage
@@ -25,7 +35,7 @@ from .pages.selfcheck import SelfCheckPage
 from .pages.settings import SettingsPage
 from .pages.shots import ShotsPage
 from .pages.waveform import WaveformPage
-from .theme import C, QSS
+from .theme import QSS, C
 from .widgets import Led, StatusPill
 
 NAV = [
@@ -49,10 +59,12 @@ class MainWindow(QMainWindow):
         ensure_dirs()
         self.cfg = AppConfig()
         self.ctl = Controller(self.cfg, self)
+        self._pages: dict[int, QWidget] = {}
         self.setWindowTitle("飞镖机器人上位机  ·  DART HMI")
         self.resize(1560, 940)
         self.setStyleSheet(QSS)
         self._build()
+        self.palette_dlg = CommandPalette(self)
 
         self.ctl.link_changed.connect(self._on_link_changed)
         self.ctl.latency_changed.connect(self._on_latency)
@@ -66,12 +78,21 @@ class MainWindow(QMainWindow):
         self._ui_timer.start()
 
         for keys, slot in (
+            ("Ctrl+K", self._show_palette),
             ("Ctrl+E", self._estop),
             ("Ctrl+F", self._quick_fire),
             ("Ctrl+R", self._toggle_connection),
         ):
             sc = QShortcut(QKeySequence(keys), self)
             sc.activated.connect(slot)
+
+        for i in range(len(NAV)):
+            key = f"Ctrl+{(i + 1) % 10}"          # 第 10 页起用 Ctrl+0
+            sc = QShortcut(QKeySequence(key), self)
+            sc.activated.connect(lambda idx=i: self.goto_page(idx))
+
+        start = int(self.cfg.get("ui", "last_page", 0) or 0)
+        self.goto_page(min(max(start, 0), len(NAV) - 1))
 
     # ------------------------------------------------------------------ 构建
     def _build(self) -> None:
@@ -91,13 +112,39 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("PageArea")
-        for _name, cls in NAV:
-            page = cls() if cls is ProtocolPage else cls(self.ctl)
-            self.stack.addWidget(page)
+        # 懒加载：先用占位控件占住索引，首次切换时再实例化页面。
+        # 11 个页面里 3D 视图与 4 个 pyqtgraph 绘图区构建成本最高，冷启动可以省掉。
+        for _i in range(len(NAV)):
+            self.stack.addWidget(QWidget())
         right.addWidget(self.stack, 1)
         lay.addLayout(right, 1)
 
         self._build_statusbar()
+
+    # ------------------------------------------------------------------ 页面
+    def _page_at(self, idx: int) -> QWidget:
+        page = self._pages.get(idx)
+        if page is not None:
+            return page
+        cls = NAV[idx][1]
+        page = cls() if cls is ProtocolPage else cls(self.ctl)
+        old = self.stack.widget(idx)
+        self.stack.removeWidget(old)
+        self.stack.insertWidget(idx, page)
+        old.deleteLater()
+        self._pages[idx] = page
+        return page
+
+    def goto_page(self, idx: int) -> None:
+        if not 0 <= idx < len(NAV):
+            return
+        page = self._page_at(idx)
+        self.stack.setCurrentWidget(page)
+        btn = self.nav_group.button(idx)
+        if btn is not None:
+            btn.setChecked(True)
+        if hasattr(page, "on_show"):
+            page.on_show()
 
     def _build_sidebar(self) -> QWidget:
         side = QWidget()
@@ -127,17 +174,17 @@ class MainWindow(QMainWindow):
             btn.setCursor(Qt.PointingHandCursor)
             if i == 0:
                 btn.setChecked(True)
-            btn.clicked.connect(lambda _c=False, idx=i: self.stack.setCurrentIndex(idx))
+            btn.clicked.connect(lambda _c=False, idx=i: self.goto_page(idx))
             self.nav_group.addButton(btn, i)
             v.addWidget(btn)
 
         v.addStretch(1)
 
-        tip = QLabel("Ctrl+E 急停   Ctrl+F 发射\nCtrl+R 连接/断开")
+        tip = QLabel("Ctrl+K 命令面板   Ctrl+E 急停\nCtrl+F 发射   Ctrl+R 连接/断开\nCtrl+1…0 切页")
         tip.setStyleSheet(f"color:{C['text_faint']}; font-size:10px; padding-left:16px;")
         v.addWidget(tip)
 
-        ver = QLabel("v1.0.0  ·  协议 v1")
+        ver = QLabel("v1.1.0  ·  协议 v1")
         ver.setStyleSheet(f"color:{C['text_faint']}; font-size:10px; padding-left:16px;")
         v.addWidget(ver)
         return side
@@ -287,6 +334,39 @@ class MainWindow(QMainWindow):
         self.sb_msg.setStyleSheet(f"color:{C['danger']}; padding-left:8px;")
 
     # ------------------------------------------------------------------ 动作
+    def _commands(self) -> list[Command]:
+        cmds = [
+            Command(name, lambda idx=i: self.goto_page(idx),
+                    subtitle=f"页面 {i + 1}", shortcut=f"Ctrl+{(i + 1) % 10}",
+                    keywords="nav page 跳转")
+            for i, (name, _cls) in enumerate(NAV)
+        ]
+        cmds += [
+            Command("连接 / 断开", self._toggle_connection, "串口链路", "Ctrl+R", "serial link connect"),
+            Command("急停", self._estop, "立即关断负载并锁存", "Ctrl+E", "estop 停止"),
+            Command("快速发射", self._quick_fire, "按当前目标发射一发", "Ctrl+F", "fire 开火"),
+            Command("清除故障", lambda: self.ctl.clear_fault(), "清除锁存故障码", "", "clear fault 复位"),
+            Command("切换录制", self._toggle_record_action, "开始 / 停止会话录制", "", "record 录制"),
+            Command("打开会话回放", self._open_replay_page, "在通信监视页载入录制", "", "replay 回放"),
+        ]
+        return cmds
+
+    def _show_palette(self) -> None:
+        self.palette_dlg.set_commands(self._commands())
+        picked = self.palette_dlg.open_panel()
+        if picked is not None:
+            picked.run()
+
+    def _toggle_record_action(self) -> None:
+        on = self.ctl.record_toggle()
+        self.sb_msg.setText("开始会话录制" if on else "已停止录制")
+
+    def _open_replay_page(self) -> None:
+        self.goto_page(8)                 # 通信监视
+        page = self._pages.get(8)
+        if page is not None and hasattr(page, "_open_recording"):
+            page._open_recording()
+
     def _estop(self) -> None:
         if not self.ctl.connected:
             self.sb_msg.setText("未连接，急停指令未发送")
@@ -307,30 +387,34 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 刷新
     def _refresh_status(self) -> None:
+        rec = ""
+        if self.ctl.recorder.active:
+            rec = f"● REC {self.ctl.recorder.frames} 帧   ·   "
         tm = self.ctl.last_telemetry
         if self.ctl.connected:
             color = P.STATE_COLORS.get(tm.state, C["text_dim"])
             self.pill_state.set_state(tm.state_name, color)
             rate = self.ctl.wave.sample_rate()
             self.sb_left.setText(
-                f"遥测 {rate:.0f} Hz   ·   帧 {self.ctl.link.rx_bytes / 1024:.1f}/{self.ctl.link.tx_bytes / 1024:.1f} KB"
-                f"   ·   日志 {LOG_DIR.name}")
+                f"{rec}遥测 {rate:.0f} Hz   ·   "
+                f"帧 {self.ctl.link.rx_bytes / 1024:.1f}/{self.ctl.link.tx_bytes / 1024:.1f} KB"
+                f"   ·   {'回放中' if self.ctl.replaying else '日志 ' + LOG_DIR.name}")
             self.lbl_lat.setText(f"{self.ctl.latency_ms:.0f} ms")
             self.lbl_lat.setStyleSheet(
                 f"color:{C['ok'] if self.ctl.latency_ms < 50 else C['warn']}; font-size:11px;")
         else:
-            self.sb_left.setText(f"日志目录 {LOG_DIR}")
+            self.sb_left.setText(f"{rec}日志目录 {LOG_DIR}")
 
     # ------------------------------------------------------------------ 关闭
     def closeEvent(self, ev) -> None:  # noqa: N802
         if self.ctl.connected and self.cfg.get("safety", "auto_estop_on_close", True):
             self.ctl.estop()
             time.sleep(0.05)
-        for i in range(self.stack.count()):
-            w = self.stack.widget(i)
-            if isinstance(w, WaveformPage):
-                self.cfg.set("ui", "wave_window_s", w.spin_win.value())
-                break
+        for page in self._pages.values():
+            if isinstance(page, WaveformPage):
+                self.cfg.set("ui", "wave_window_s", page.spin_win.value())
+        self.cfg.set("ui", "last_page", self.stack.currentIndex())
         self.cfg.save()
+        self.ctl.record_stop()
         self.ctl.close()
         super().closeEvent(ev)

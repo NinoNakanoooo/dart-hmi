@@ -6,14 +6,21 @@ import subprocess
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
 
-from ...core.config import AppConfig, CALIB_PATH, LOG_DIR, ROOT, SETTINGS_PATH
+from ...core.config import CALIB_PATH, LOG_DIR, ROOT, SETTINGS_PATH
 from ...core.controller import Controller
 from ...core.transport import available_ports
-from ..theme import C
 from ..widgets import Card
 
 

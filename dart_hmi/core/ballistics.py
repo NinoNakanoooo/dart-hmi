@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -93,15 +93,13 @@ def _accel(vel: np.ndarray, wind: np.ndarray, k: float) -> np.ndarray:
 
 
 def _rk4_step(pos: np.ndarray, vel: np.ndarray, wind: np.ndarray, k: float, dt: float):
+    """四阶 Runge-Kutta 一步；只保留速度级 k1..k4，位置用同一组权重推进。"""
     a1 = _accel(vel, wind, k)
     v2 = vel + 0.5 * dt * a1
-    p2 = pos + 0.5 * dt * vel
     a2 = _accel(v2, wind, k)
     v3 = vel + 0.5 * dt * a2
-    p3 = pos + 0.5 * dt * v2
     a3 = _accel(v3, wind, k)
     v4 = vel + dt * a3
-    p4 = pos + dt * v3
     a4 = _accel(v4, wind, k)
     pos_new = pos + dt / 6.0 * (vel + 2 * v2 + 2 * v3 + v4)
     vel_new = vel + dt / 6.0 * (a1 + 2 * a2 + 2 * a3 + a4)

@@ -5,26 +5,54 @@ import math
 import time
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF,
+    QBrush,
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QPolygonF,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QHeaderView,
-    QLabel, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabWidget, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
-from ...core import protocol as P
 from ...core.ballistics import (
-    Conditions, DartSpec, Launch, Trajectory, monte_carlo, simulate, solve_pitch,
-    solve_tension, solve_yaw,
+    Conditions,
+    DartSpec,
+    Launch,
+    SpreadResult,
+    Trajectory,
+    monte_carlo,
+    simulate,
+    solve_pitch,
+    solve_tension,
+    solve_yaw,
 )
 from ...core.controller import Controller
-from ...core.identify import Sample, fit as ident_fit, synthetic
+from ...core.identify import Sample, synthetic
+from ...core.identify import fit as ident_fit
 from ...core.model import EventRecord
 from ..theme import C
-from ..widgets import Card, Kpi, StatusPill
+from ..widgets import Card, Kpi, PageHeader, StatusPill
 
 FOV = 34.0
 
@@ -35,8 +63,21 @@ def qc(name: str, alpha: int = 255) -> QColor:
     return c
 
 
+def speed_color(f: float) -> QColor:
+    """0 = 慢（暖橙），1 = 快（亮青）；用于轨迹速度着色。"""
+    f = max(0.0, min(1.0, f))
+    slow, fast = QColor(245, 166, 35), QColor(126, 240, 255)
+    return QColor(
+        round(slow.red() + (fast.red() - slow.red()) * f),
+        round(slow.green() + (fast.green() - slow.green()) * f),
+        round(slow.blue() + (fast.blue() - slow.blue()) * f),
+    )
+
+
 class View3D(QWidget):
     """手写透视投影 + QPainter 的轻量三维视图（无额外依赖）。"""
+
+    progress_changed = Signal(float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -52,9 +93,11 @@ class View3D(QWidget):
         self.target: tuple[float, float, float, float, float] | None = None
         self.progress = 1.0
         self.measured: list[tuple[float, float]] = []
+        self.spread: SpreadResult | None = None
         self.playing = False
         self.speed = 1.0
         self.loop = True
+        self.follow = False
 
         self._last_drag: QPointF | None = None
         self._clock = time.monotonic()
@@ -77,6 +120,11 @@ class View3D(QWidget):
         self.measured = list(pts)
         self.update()
 
+    def set_spread(self, res: SpreadResult | None) -> None:
+        """蒙特卡洛 1σ/2σ 散布椭圆，画在靶面上。"""
+        self.spread = res
+        self.update()
+
     def play(self) -> None:
         if self.traj is None:
             return
@@ -85,6 +133,12 @@ class View3D(QWidget):
 
     def stop(self) -> None:
         self.playing = False
+
+    def _dart_index(self) -> int:
+        if self.traj is None:
+            return 0
+        t = self.progress * self.traj.flight_time
+        return int(np.clip(np.searchsorted(self.traj.t, t), 1, len(self.traj.t) - 1))
 
     def _tick(self) -> None:
         now = time.monotonic()
@@ -99,6 +153,10 @@ class View3D(QWidget):
             else:
                 self.progress = 1.0
                 self.playing = False
+        if self.follow:
+            pos = self.traj.pos[self._dart_index()]
+            self.center = 0.72 * self.center + 0.28 * pos
+        self.progress_changed.emit(self.progress)
         self.update()
 
     # ------------------------------------------------------------------ 相机
@@ -160,10 +218,12 @@ class View3D(QWidget):
         self._draw_target(p)
         self._draw_launcher(p)
         self._draw_path(p, self.ref, QColor(90, 120, 150, 130), 1.2, dash=Qt.DashLine)
-        self._draw_path(p, self.traj, QColor(C["accent"]), 2.2)
+        self._draw_speed_path(p, self.traj)
+        self._draw_spread(p)
         self._draw_dart(p)
         self._draw_measured(p)
         self._draw_wind(p)
+        self._draw_speed_legend(p)
         self._draw_hud(p)
 
     def _draw_ground(self, p: QPainter) -> None:
@@ -272,11 +332,94 @@ class View3D(QWidget):
         p.setPen(QPen(color, width))
         p.drawPolyline(poly)
 
+    def _draw_speed_path(self, p: QPainter, traj: Trajectory | None) -> None:
+        """按速度给轨迹着色：慢（暖橙）→ 快（亮青），一眼看出能量衰减位置。"""
+        if traj is None or len(traj.pos) < 2:
+            return
+        pos, sp = traj.pos, traj.speed
+        pts, z = self._project(pos)
+        n = len(pos)
+
+        shadow = pos.copy()
+        shadow[:, 2] = 0.02
+        spts, sz = self._project(shadow)
+        p.setPen(QPen(QColor(20, 60, 80, 100), 1.1))
+        p.setBrush(Qt.NoBrush)
+        p.drawPolyline(QPolygonF([QPointF(a, b) for (a, b), k in zip(spts, sz) if k > 0.25]))
+
+        lo, hi = float(np.min(sp)), float(np.max(sp))
+        span = max(1e-6, hi - lo)
+        step = max(1, n // 110)
+        for i in range(0, n - 1, step):
+            j = min(i + step, n - 1)
+            if z[i] <= 0.25 or z[j] <= 0.25:
+                continue
+            col = speed_color((float(sp[i]) - lo) / span)
+            glow = QColor(col)
+            glow.setAlpha(45)
+            p.setPen(QPen(glow, 7.0))
+            p.drawLine(QPointF(*pts[i]), QPointF(*pts[j]))
+            p.setPen(QPen(col, 2.4))
+            p.drawLine(QPointF(*pts[i]), QPointF(*pts[j]))
+
+    def _draw_spread(self, p: QPainter) -> None:
+        """靶面上的蒙特卡洛散布椭圆（1σ 实线、2σ 虚线），与理论单点落点对照。"""
+        res = self.spread
+        if res is None or self.target is None or len(res.samples) < 8:
+            return
+        x_t, y_t, z_t = self.target[:3]
+        d = np.asarray(res.samples, dtype=float)
+        d = d[~np.isnan(d).any(axis=1)] - np.array([y_t, z_t])
+        if len(d) < 8:
+            return
+        vals, vecs = np.linalg.eigh(np.cov(d.T))
+        vals = np.clip(vals, 1e-9, None)
+        ang = np.linspace(0.0, 2.0 * math.pi, 56)
+        circ = np.stack([np.cos(ang), np.sin(ang)], axis=1)
+        for k, color, width, style, fill in (
+            (2.0, qc(C["warn"], 200), 1.3, Qt.DashLine, None),
+            (1.0, qc(C["accent"], 230), 1.6, Qt.SolidLine, qc(C["accent"], 22)),
+        ):
+            yz = (circ * (np.sqrt(vals) * k)) @ vecs.T + np.array([y_t, z_t])
+            ring = np.stack([np.full(len(ang), x_t - 0.012), yz[:, 0], yz[:, 1]], axis=1)
+            pts, z = self._project(ring)
+            if (z <= 0.25).any():
+                continue
+            pen = QPen(color, width)
+            pen.setStyle(style)
+            p.setPen(pen)
+            p.setBrush(QBrush(fill) if fill else Qt.NoBrush)
+            p.drawPolygon(QPolygonF([QPointF(a, b) for a, b in pts]))
+        c, zc = self._project([(x_t - 0.014, y_t, z_t)])
+        if zc[0] > 0.25:
+            p.setPen(QPen(qc(C["accent"], 220), 1.2))
+            p.setBrush(QColor(C["accent"]))
+            p.drawEllipse(QPointF(*c[0]), 2.6, 2.6)
+
+    def _draw_speed_legend(self, p: QPainter) -> None:
+        if self.traj is None:
+            return
+        w, h = 92, 7
+        x = self.width() - w - 24
+        y = self.height() - 40
+        grad = QLinearGradient(x, y, x + w, y)
+        grad.setColorAt(0.0, speed_color(0.0))
+        grad.setColorAt(1.0, speed_color(1.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(grad))
+        p.drawRoundedRect(QRectF(x, y, w, h), 3.5, 3.5)
+        f = QFont(self.font())
+        f.setPointSizeF(7.5)
+        p.setFont(f)
+        p.setPen(QPen(QColor(C["text_faint"])))
+        p.drawText(QRectF(x - 26, y - 5, 22, 16), Qt.AlignRight | Qt.AlignVCenter, "慢")
+        p.drawText(QRectF(x + w + 4, y - 5, 22, 16), Qt.AlignLeft | Qt.AlignVCenter, "快")
+        p.drawText(QRectF(x, y - 18, w + 24, 13), Qt.AlignRight, "轨迹速度")
+
     def _draw_dart(self, p: QPainter) -> None:
         if self.traj is None:
             return
-        t = self.progress * self.traj.flight_time
-        idx = int(np.clip(np.searchsorted(self.traj.t, t), 1, len(self.traj.t) - 1))
+        idx = self._dart_index()
         pos = self.traj.pos[idx]
         vel = self.traj.pos[idx] - self.traj.pos[idx - 1]
         n = np.linalg.norm(vel)
@@ -391,13 +534,18 @@ class BallisticPage(QWidget):
         self.req_tension = 0.0
         self.samples: list[Sample] = []
         self._ident = None
-        self._build()
-        self._load_cfg()
+        self._seek_lock = False
+        self.spread: SpreadResult | None = None
 
+        # 去抖定时器必须先于 _build 创建：_load_cfg / _build 里的 setValue 会触发重算
         self._auto = QTimer(self)
         self._auto.setSingleShot(True)
         self._auto.setInterval(280)
         self._auto.timeout.connect(self._recalc)
+
+        self._build()
+        self._load_cfg()
+        self.view.progress_changed.connect(self._on_progress)
         self._auto.start(60)
 
     # ------------------------------------------------------------------ 构建
@@ -406,18 +554,12 @@ class BallisticPage(QWidget):
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(10)
 
-        head = QHBoxLayout()
-        title = QLabel("三维弹道")
-        title.setObjectName("PageTitle")
-        head.addWidget(title)
-        head.addStretch(1)
+        head = PageHeader(
+            "三维弹道",
+            "输入高度、风速与飞镖架力度 → 三维轨迹与落点；也可反推命中目标所需的力度与仰角")
         self.pill = StatusPill("就绪", C["accent2"])
-        head.addWidget(self.pill)
-        root.addLayout(head)
-
-        hint = QLabel("输入高度、风速与飞镖架力度 → 三维轨迹与落点；也可反推命中目标所需的力度与仰角")
-        hint.setObjectName("PageHint")
-        root.addWidget(hint)
+        head.add_action(self.pill)
+        root.addWidget(head)
 
         kpi = QGridLayout()
         kpi.setSpacing(12)
@@ -449,11 +591,15 @@ class BallisticPage(QWidget):
         bar.addWidget(btn_stop)
         bar.addWidget(QLabel("速度"))
         self.cmb_speed = QComboBox()
-        self.cmb_speed.addItems(["0.25×", "0.5×", "1×"])
-        self.cmb_speed.setCurrentIndex(1)
+        self.cmb_speed.addItems(["0.25×", "0.5×", "1×", "2×"])
+        self.cmb_speed.setCurrentIndex(2)
         self.cmb_speed.currentIndexChanged.connect(
-            lambda i: setattr(self.view, "speed", [0.25, 0.5, 1.0][i]))
+            lambda i: setattr(self.view, "speed", [0.25, 0.5, 1.0, 2.0][i]))
         bar.addWidget(self.cmb_speed)
+        self.chk_follow = QCheckBox("跟随镖体")
+        self.chk_follow.setToolTip("播放时相机跟着飞镖走，便于观察近靶段的姿态")
+        self.chk_follow.toggled.connect(lambda on: setattr(self.view, "follow", on))
+        bar.addWidget(self.chk_follow)
         for name in ("等轴", "俯视", "侧视"):
             b = QPushButton(name)
             b.setObjectName("Ghost")
@@ -474,6 +620,21 @@ class BallisticPage(QWidget):
             strip.addWidget(b)
         strip.addStretch(1)
         card3d.body.addLayout(strip)
+
+        tl = QHBoxLayout()
+        tl.setSpacing(8)
+        tl.addWidget(QLabel("时间轴"))
+        self.slider_t = QSlider(Qt.Horizontal)
+        self.slider_t.setRange(0, 1000)
+        self.slider_t.setValue(1000)
+        self.slider_t.setToolTip("拖动可逐帧检查任意时刻的位置与速度")
+        self.slider_t.valueChanged.connect(self._seek)
+        tl.addWidget(self.slider_t, 1)
+        self.lbl_t = QLabel("t --")
+        self.lbl_t.setObjectName("KpiSub")
+        self.lbl_t.setMinimumWidth(170)
+        tl.addWidget(self.lbl_t)
+        card3d.body.addLayout(tl)
         body.addWidget(card3d, 5)
 
         tabs = QTabWidget()
@@ -872,6 +1033,8 @@ class BallisticPage(QWidget):
 
     def _recalc(self) -> None:
         self._read_cond()
+        self.view.set_spread(None)          # 参数已变，旧散布不再对应当前弹道
+        self.spread = None
         t0 = time.perf_counter()
         self.traj = simulate(self.cond, self.spec, self.launch, self.target[0])
         no_wind = Conditions(self.cond.height_m, 0.0, 0.0, self.cond.temp_c, self.cond.pressure_kpa)
@@ -907,6 +1070,7 @@ class BallisticPage(QWidget):
             f"着靶速度 {self.traj.impact_speed:.1f} m/s · 着角 {self.traj.cross_angle_deg:.1f}°<br>"
             f"空气密度 {self.cond.density:.3f} kg/m³ · 解算耗时 {ms:.1f} ms")
         self._save_cfg()
+        self._update_time_label()
 
     def _solve(self) -> None:
         self._read_cond()
@@ -979,6 +1143,8 @@ class BallisticPage(QWidget):
                           sigma_yaw_deg=self.spin_sy.value(),
                           n=self.spin_n.value())
         ms = (time.perf_counter() - t0) * 1000
+        self.spread = res
+        self.view.set_spread(res)
         self.k_hit.set(f"{res.hit_ratio * 100:.0f}", f"{res.n} 次抽样")
         self.lbl_mc.setText(
             f"命中率 <b>{res.hit_ratio * 100:.1f}%</b> · CEP {res.cep_mm:.1f} mm<br>"
@@ -1000,6 +1166,33 @@ class BallisticPage(QWidget):
         self.view.playing = False
         self.view.progress = frac
         self.view.update()
+        self.slider_t.setValue(round(frac * 1000))
+        self._update_time_label()
+
+    # ------------------------------------------------------------------ 时间轴
+    def _seek(self, value: int) -> None:
+        if self._seek_lock:
+            return
+        self.view.playing = False
+        self.view.progress = value / 1000.0
+        self.view.update()
+        self._update_time_label()
+
+    def _on_progress(self, progress: float) -> None:
+        self._seek_lock = True
+        self.slider_t.setValue(round(progress * 1000))
+        self._seek_lock = False
+        self._update_time_label()
+
+    def _update_time_label(self) -> None:
+        if self.traj is None:
+            self.lbl_t.setText("t --")
+            return
+        t = self.view.progress * self.traj.flight_time
+        idx = self.view._dart_index()
+        speed = float(self.traj.speed[idx])
+        self.lbl_t.setText(
+            f"t {t:.3f} / {self.traj.flight_time:.3f} s　·　v {speed:.1f} m/s")
 
     def _apply_tension(self) -> None:
         tension = self.req_tension or self.spin_tension.value()

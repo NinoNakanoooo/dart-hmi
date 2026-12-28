@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Callable
 
 import serial
 from serial.tools import list_ports

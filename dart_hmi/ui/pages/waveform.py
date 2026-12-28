@@ -8,12 +8,20 @@ from pathlib import Path
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
-    QPushButton, QSplitter, QVBoxLayout, QWidget,
+    QCheckBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ...core.controller import Controller
-from ...core.model import EventRecord, WAVE_CHANNELS
+from ...core.model import WAVE_CHANNELS, EventRecord
 from ..theme import C
 
 pg.setConfigOptions(antialias=True)

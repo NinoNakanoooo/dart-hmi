@@ -9,10 +9,11 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import protocol as P
 from .calibration import CalibStore
-from .config import AppConfig, CALIB_PATH, LOG_DIR
+from .config import CALIB_PATH, LOG_DIR, AppConfig
 from .link import Link
 from .model import EventRecord, SessionData, ShotRecord, Telemetry, WaveBuffer
 from .params import PARAM_BY_ID, defaults
+from .recording import SessionRecorder
 
 
 class Controller(QObject):
@@ -37,6 +38,8 @@ class Controller(QObject):
         self.session = SessionData()
         self.wave = WaveBuffer()
         self.calib = CalibStore(CALIB_PATH)
+        self.recorder = SessionRecorder(LOG_DIR)
+        self.replaying = False
         self.params: dict[int, float] = defaults()
         self.last_telemetry = Telemetry()
         self.latency_ms = 0.0
@@ -52,6 +55,7 @@ class Controller(QObject):
 
         self.link.frames_received.connect(self._on_frames)
         self.link.frame_sent.connect(self.raw_frame)
+        self.raw_frame.connect(self._record_frame)
         self.link.connected.connect(self._on_connected)
         self.link.disconnected.connect(self._on_disconnected)
         self.link.error.connect(lambda m: self.event.emit(EventRecord(time.time(), 3, 0, m)))
@@ -147,7 +151,8 @@ class Controller(QObject):
                         self.selfcheck_passed, self.selfcheck_failed = passed, failed
                         self.selfcheck_result.emit(passed, failed)
                 elif cmd == P.Cmd.PONG:
-                    if len(f.payload) >= 4:
+                    if len(f.payload) >= 4 and not self.replaying:
+                        # 回放时的时间戳来自录制现场，用当前时钟算延迟会得到荒谬值
                         host_ms = P.struct.unpack_from("<I", f.payload)[0]
                         now = int(time.monotonic() * 1000) & 0xFFFFFFFF
                         self.latency_ms = float((now - host_ms) & 0xFFFFFFFF)
@@ -245,6 +250,53 @@ class Controller(QObject):
 
     def param(self, pid: int) -> float:
         return self.params.get(pid, PARAM_BY_ID[pid].default if pid in PARAM_BY_ID else 0.0)
+
+    # ------------------------------------------------------------ 录制 / 回放
+    def _record_frame(self, frame: P.Frame) -> None:
+        if self.recorder.active:
+            self.recorder.append(frame)
+
+    def record_start(self, note: str = "") -> Path | None:
+        try:
+            path = self.recorder.start(note)
+        except OSError as exc:
+            self.event.emit(EventRecord(time.time(), 3, 902, f"录制启动失败：{exc}"))
+            return None
+        self.event.emit(EventRecord(time.time(), 1, 900, f"开始录制会话：{path.name}"))
+        return path
+
+    def record_stop(self) -> Path | None:
+        frames = self.recorder.frames
+        path = self.recorder.stop()
+        if path is not None:
+            self.event.emit(EventRecord(
+                time.time(), 1, 901, f"录制结束：{path.name}（{frames} 帧，{path.stat().st_size / 1024:.1f} KB）"))
+        return path
+
+    def record_toggle(self, note: str = "") -> bool:
+        """返回切换后的状态：True = 正在录制。"""
+        if self.recorder.active:
+            self.record_stop()
+            return False
+        self.record_start(note)
+        return True
+
+    def inject_frames(self, frames: list[P.Frame]) -> None:
+        """回放：把录制帧送进与实时链路相同的解析路径，界面表现完全一致。"""
+        if not frames:
+            return
+        self._last_rx = time.monotonic()
+        self._on_frames(frames)
+
+    def begin_replay(self, name: str) -> None:
+        self.replaying = True
+        self.connected = True
+        self.link_changed.emit(True, name)
+
+    def end_replay(self, name: str = "回放结束") -> None:
+        self.replaying = False
+        self.connected = False
+        self.link_changed.emit(False, name)
 
     # ------------------------------------------------------------------ 日志
     def _open_csv(self) -> None:

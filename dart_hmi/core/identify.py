@@ -101,22 +101,26 @@ def _nelder_mead(f, x0: np.ndarray, step: np.ndarray,
             break
         centroid = np.mean(sim[:-1], axis=0)
         xr = centroid + (centroid - sim[-1])
-        fr = f(xr); evals += 1
+        fr = f(xr)
+        evals += 1
         if fr < vals[0]:
             xe = centroid + 2.0 * (centroid - sim[-1])
-            fe = f(xe); evals += 1
+            fe = f(xe)
+            evals += 1
             sim[-1], vals[-1] = (xe, fe) if fe < fr else (xr, fr)
         elif fr < vals[-2]:
             sim[-1], vals[-1] = xr, fr
         else:
             xc = centroid + 0.5 * (sim[-1] - centroid)
-            fc = f(xc); evals += 1
+            fc = f(xc)
+            evals += 1
             if fc < vals[-1]:
                 sim[-1], vals[-1] = xc, fc
             else:
                 for i in range(1, n + 1):
                     sim[i] = sim[0] + 0.5 * (sim[i] - sim[0])
-                    vals[i] = f(sim[i]); evals += 1
+                    vals[i] = f(sim[i])
+                    evals += 1
     best = int(np.argmin(vals))
     return _clamp(sim[best]), vals[best], it, evals
 

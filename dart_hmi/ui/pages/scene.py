@@ -4,16 +4,29 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QDoubleSpinBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ...core import protocol as P
 from ...core.controller import Controller
 from ...core.match import (
-    FIELD_LEN_M, FIELD_WIDTH_M, HIT_EFFECTS, SCENE_NOTES, TACTIC_HINTS,
-    TARGET_DISTANCE, MatchClock, Window, fmt_time,
+    FIELD_LEN_M,
+    FIELD_WIDTH_M,
+    HIT_EFFECTS,
+    SCENE_NOTES,
+    TACTIC_HINTS,
+    TARGET_DISTANCE,
+    MatchClock,
+    Window,
+    fmt_time,
 )
 from ...core.model import EventRecord
 from ..theme import C

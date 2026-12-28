@@ -9,17 +9,28 @@ from pathlib import Path
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout,
-    QHeaderView, QLabel, QMessageBox, QPushButton, QSpinBox, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ...core import protocol as P
 from ...core.calibration import CalibPoint, fit
 from ...core.controller import Controller
 from ...core.model import EventRecord
+from ...core.report import group_stats, quality_of, write_calibration_report
 from ..theme import C
-from ..widgets import Card
+from ..widgets import Card, PageHeader, make_table
 
 pg.setConfigOptions(antialias=True)
 
@@ -48,12 +59,9 @@ class CalibrationPage(QWidget):
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(10)
 
-        title = QLabel("标定与拟合")
-        title.setObjectName("PageTitle")
-        hint = QLabel("按赛季规划标定流程：给定距离与拉力射击 → 记录落点偏移 → 最小二乘拟合拉力-距离关系 → 下发下位机")
-        hint.setObjectName("PageHint")
-        root.addWidget(title)
-        root.addWidget(hint)
+        root.addWidget(PageHeader(
+            "标定与拟合",
+            "按赛季规划标定流程：给定距离与拉力射击 → 记录落点偏移 → 最小二乘拟合拉力-距离关系 → 下发下位机"))
 
         body = QHBoxLayout()
         body.setSpacing(12)
@@ -116,15 +124,9 @@ class CalibrationPage(QWidget):
 
         # ---- 标定点表
         pts = Card("标定点")
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["距离(m)", "拉力(kg)", "偏移X(mm)", "偏移Y(mm)", "半径(mm)", "备注"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        header = self.table.horizontalHeader()
-        for i, w in enumerate((80, 84, 88, 88, 80)):
-            header.setSectionResizeMode(i, QHeaderView.Fixed)
-            self.table.setColumnWidth(i, w)
-        header.setSectionResizeMode(5, QHeaderView.Stretch)
+        self.table = make_table(
+            ["距离(m)", "拉力(kg)", "偏移X(mm)", "偏移Y(mm)", "半径(mm)", "备注"],
+            widths=[80, 84, 88, 88, 80])
         self.table.setMinimumHeight(180)
         pts.body.addWidget(self.table)
 
@@ -189,6 +191,11 @@ class CalibrationPage(QWidget):
         self.btn_write.setObjectName("Danger")
         self.btn_write.clicked.connect(self._write)
         frow.addWidget(self.btn_write)
+        btn_report = QPushButton("导出报告")
+        btn_report.setObjectName("Ghost")
+        btn_report.setToolTip("生成自包含 HTML：拟合曲线、残差、分组统计与结论建议")
+        btn_report.clicked.connect(self._export_report)
+        frow.addWidget(btn_report)
         fitcard.body.addLayout(frow)
 
         self.lbl_formula = QLabel("尚未拟合")
@@ -198,6 +205,9 @@ class CalibrationPage(QWidget):
         self.lbl_fit_stat = QLabel("R² --  ·  RMSE --  ·  点数 --")
         self.lbl_fit_stat.setObjectName("PageHint")
         fitcard.body.addWidget(self.lbl_fit_stat)
+        self.lbl_quality = QLabel("质量评分 --")
+        self.lbl_quality.setStyleSheet(f"color:{C['text_faint']}; font-size:12px;")
+        fitcard.body.addWidget(self.lbl_quality)
         right.addWidget(fitcard)
 
         self.plot = pg.PlotWidget()
@@ -222,10 +232,21 @@ class CalibrationPage(QWidget):
         self.lbl_resid.setWordWrap(True)
         right.addWidget(self.lbl_resid)
 
+        grp = Card("分组统计")
+        self.gtable = make_table(
+            ["距离", "发数", "平均拉力", "平均X", "平均Y", "组内σ", "最大半径", "判定"])
+        self.gtable.setMaximumHeight(150)
+        self.gtable.setToolTip("组内 σ = 同距离多发落点绕质心的散布；系统性偏差看平均 X/Y")
+        grp.body.addWidget(self.gtable)
+        right.addWidget(grp)
+
         body.addLayout(right, 6)
         root.addLayout(body, 1)
 
     # ------------------------------------------------------------------ 射击
+    def on_show(self) -> None:
+        self._reload_table()
+
     def _suggest(self) -> None:
         res = fit(self.ctl.calib.points, 1 if self.cmb_order.currentIndex() == 0 else 2)
         if not res:
@@ -293,6 +314,22 @@ class CalibrationPage(QWidget):
                     item.setForeground(pg.mkColor(C["ok"] if ok else C["danger"]))
                 self.table.setItem(r, c, item)
         self._refresh_plot()
+        self._refresh_groups()
+
+    def _refresh_groups(self) -> None:
+        thr = self.ctl.param(708)
+        rows = group_stats(self.ctl.calib.points, thr)
+        self.gtable.setRowCount(len(rows))
+        for r, g in enumerate(rows):
+            vals = [g.label, str(g.n), f"{g.tension_mean:.2f}", f"{g.mean_x_mm:+.0f}",
+                    f"{g.mean_y_mm:+.0f}", f"{g.sigma_mm:.1f}", f"{g.max_radius_mm:.0f}",
+                    "全达标" if g.all_within else "超差"]
+            for c, v in enumerate(vals):
+                item = QTableWidgetItem(v)
+                item.setTextAlignment(Qt.AlignCenter)
+                if c == 7:
+                    item.setForeground(pg.mkColor(C["ok"] if g.all_within else C["danger"]))
+                self.gtable.setItem(r, c, item)
 
     def _sample_last(self) -> None:
         rec = self.ctl.session.last_shot()
@@ -356,7 +393,33 @@ class CalibrationPage(QWidget):
         self.lbl_fit_stat.setText(f"R² = {res.r2:.5f}   ·   RMSE = {res.rmse:.3f} kg   ·   点数 {res.n}")
         resid = "   ".join(f"{r:+.2f}" for r in res.residuals[:12])
         self.lbl_resid.setText(f"残差(kg)：{resid}")
+        q = quality_of(res, self.ctl.calib.points, self.ctl.param(708))
+        self.lbl_quality.setText(
+            f"质量评分 {q.score} 分 · {q.grade} 级 · {q.comment}（阈值内 {q.coverage * 100:.0f}%）")
+        self.lbl_quality.setStyleSheet(f"color:{q.color}; font-size:12px; font-weight:600;")
         self._refresh_plot()
+        self._refresh_groups()
+
+    def _export_report(self) -> None:
+        points = self.ctl.calib.points
+        if not points:
+            QMessageBox.information(self, "无标定点", "先采集或录入标定点，再导出报告")
+            return
+        order = 1 if self.cmb_order.currentIndex() == 0 else 2
+        res = self._fit or fit(points, order)
+        path, _ = QFileDialog.getSaveFileName(
+            self, "导出标定报告", f"calib_report_{time.strftime('%Y%m%d_%H%M%S')}.html",
+            "HTML (*.html)")
+        if not path:
+            return
+        try:
+            out = write_calibration_report(path, points, res,
+                                           threshold_mm=self.ctl.param(708))
+        except OSError as exc:
+            QMessageBox.warning(self, "导出失败", str(exc))
+            return
+        self.ctl.event.emit(EventRecord(time.time(), 1, 0, f"标定报告已导出：{out}"))
+        QMessageBox.information(self, "报告已生成", f"标定报告已保存到：\n{out}\n\n可直接双击用浏览器打开。")
 
     def _write(self) -> None:
         if not self._fit:

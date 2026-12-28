@@ -1,17 +1,24 @@
 """总览：状态、时序、动作控制、电机与 I/O。"""
 from __future__ import annotations
 
-import time
-
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QComboBox,
+    QDoubleSpinBox,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ...core import protocol as P
 from ...core.controller import Controller
-from ..theme import C, LEVEL_COLORS
+from ..theme import LEVEL_COLORS, C
 from ..widgets import Card, Kpi, Led, Meter, StatusPill, StepBar
 
 
