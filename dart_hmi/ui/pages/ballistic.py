@@ -72,6 +72,15 @@ def speed_color(f: float) -> QColor:
     )
 
 
+def _dark_widget() -> QWidget:
+    """深色容器：QSS 对裸 QWidget 不绘制背景，默认会透出系统浅色，
+    必须显式开启 StyledBackground 并声明背景色。"""
+    w = QWidget()
+    w.setAttribute(Qt.WA_StyledBackground, True)
+    w.setStyleSheet(f"background:{C['bg']};")
+    return w
+
+
 class View3D(QWidget):
     """手写透视投影 + QPainter 的轻量三维视图（无额外依赖）。"""
 
@@ -1026,7 +1035,7 @@ class BallisticPage(QWidget):
         grid.addWidget(w, r, col * 2 + 1)
 
     def _tab_forward(self) -> QWidget:
-        page = QWidget()
+        page = _dark_widget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(10)
@@ -1084,7 +1093,7 @@ class BallisticPage(QWidget):
         lay.addStretch(1)
 
         # 按钮固定在标签页底部，不随内容滚动，避免被裁切
-        holder = QWidget()
+        holder = _dark_widget()
         outer = QVBoxLayout(holder)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(6)
@@ -1102,7 +1111,7 @@ class BallisticPage(QWidget):
         return holder
 
     def _tab_inverse(self) -> QWidget:
-        page = QWidget()
+        page = _dark_widget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(10)
@@ -1144,7 +1153,7 @@ class BallisticPage(QWidget):
         return self._scroll(page)
 
     def _tab_wind(self) -> QWidget:
-        page = QWidget()
+        page = _dark_widget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(10)
@@ -1178,7 +1187,7 @@ class BallisticPage(QWidget):
         return self._scroll(page)
 
     def _tab_mc(self) -> QWidget:
-        page = QWidget()
+        page = _dark_widget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(10)
@@ -1213,7 +1222,7 @@ class BallisticPage(QWidget):
         return self._scroll(page)
 
     def _tab_identify(self) -> QWidget:
-        page = QWidget()
+        page = _dark_widget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
@@ -1239,7 +1248,7 @@ class BallisticPage(QWidget):
         lay.addWidget(card)
         lay.addStretch(1)
 
-        holder = QWidget()
+        holder = _dark_widget()
         outer = QVBoxLayout(holder)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(6)
@@ -1358,6 +1367,9 @@ class BallisticPage(QWidget):
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QScrollArea.NoFrame)
+        vp = area.viewport()
+        vp.setAttribute(Qt.WA_StyledBackground, True)
+        vp.setStyleSheet(f"background:{C['bg']};")
         area.setWidget(w)
         return area
 
