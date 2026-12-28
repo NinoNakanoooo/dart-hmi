@@ -721,7 +721,7 @@ class View3D(QWidget):
         f.setPointSizeF(8.5)
         p.setFont(f)
         p.drawText(QRectF(12, 8, self.width() - 24, 18), Qt.AlignLeft,
-                   "三维弹道 · WASD 平移（Shift 加速）· 左键拖拽旋转 · 滚轮缩放 · 双击复位 · 靶面水平 · 绿点 = 实测落点 · × = 脱靶地面点")
+                   "三维弹道 · W/S 前进后退（Shift 加速）· A/D 转向 · 左键拖拽旋转 · 滚轮缩放 · 双击复位 · 靶面水平 · 绿点 = 实测落点 · × = 脱靶地面点")
         if self.traj is not None:
             p.setPen(QPen(QColor(C["accent"])))
             place = (f"落点 {self.target[0]:.2f} m" if (self.target and self._hit_ok)
@@ -732,30 +732,28 @@ class View3D(QWidget):
 
     # ------------------------------------------------------------------ 交互
     def _apply_keys(self, dt: float) -> None:
+        """W/S 沿视线直接前进/后退（推拉镜头），A/D 左右转向；不做平移。"""
         if not self._keys:
             return
-        a = math.radians(self.cam_yaw)
-        fwd = np.array([-math.cos(a), -math.sin(a), 0.0])
-        right = np.array([-math.sin(a), math.cos(a), 0.0])
-        move = np.zeros(3)
-        if Qt.Key_W in self._keys:
-            move += fwd
-        if Qt.Key_S in self._keys:
-            move -= fwd
-        if Qt.Key_D in self._keys:
-            move += right
+        fast = 2.0 if Qt.Key_Shift in self._keys else 1.0
+        changed = False
+        if Qt.Key_W in self._keys or Qt.Key_S in self._keys:
+            k = 1.4 * fast * dt
+            if Qt.Key_W in self._keys:
+                self.cam_dist *= math.exp(-k)
+            if Qt.Key_S in self._keys:
+                self.cam_dist *= math.exp(k)
+            self.cam_dist = float(np.clip(self.cam_dist, 4.0, 90.0))
+            changed = True
+        turn = 55.0 * fast * dt
         if Qt.Key_A in self._keys:
-            move -= right
-        if not move.any():
-            return
-        speed = max(3.0, self.cam_dist * 0.5)
-        if Qt.Key_Shift in self._keys:
-            speed *= 2.5
-        self.center = self.center + move * speed * dt
-        self.center[0] = float(np.clip(self.center[0], -15.0, 60.0))
-        self.center[1] = float(np.clip(self.center[1], -30.0, 30.0))
-        self.center[2] = float(np.clip(self.center[2], 0.2, 30.0))
-        self.update()
+            self.cam_yaw = (self.cam_yaw - turn) % 360
+            changed = True
+        if Qt.Key_D in self._keys:
+            self.cam_yaw = (self.cam_yaw + turn) % 360
+            changed = True
+        if changed:
+            self.update()
 
     def keyPressEvent(self, ev) -> None:  # noqa: N802
         if ev.key() in (Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D, Qt.Key_Shift):
