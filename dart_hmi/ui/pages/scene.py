@@ -58,6 +58,10 @@ class FieldBoard(QWidget):
         self._hover = 0
         self._rects: dict[int, QRectF] = {}
         self.impacts: list[tuple[float, float, bool]] = []
+        self._fx: tuple[float, float, float, bool] | None = None
+        self._fx_timer = QTimer(self)
+        self._fx_timer.setInterval(33)
+        self._fx_timer.timeout.connect(self._fx_tick)
 
     # ------------------------------------------------------------ 坐标换算
     def _scale(self) -> tuple[float, float, float, float]:
@@ -80,6 +84,17 @@ class FieldBoard(QWidget):
     def set_impacts(self, items: list[tuple[float, float, bool]]) -> None:
         """实测落点：(距离 m, 横向偏移 m, 是否命中)。"""
         self.impacts = list(items)
+        self.update()
+
+    def flash(self, x: float, y: float, ok: bool) -> None:
+        """场地上的命中反馈：一圈扩散波纹。"""
+        self._fx = (time.monotonic(), x, y, ok)
+        self._fx_timer.start()
+
+    def _fx_tick(self) -> None:
+        if self._fx is None or time.monotonic() - self._fx[0] > 0.9:
+            self._fx = None
+            self._fx_timer.stop()
         self.update()
 
     # ------------------------------------------------------------------ 绘制
@@ -183,6 +198,24 @@ class FieldBoard(QWidget):
             p.setFont(f3)
             p.setPen(QPen(QColor(C["text_dim"])))
             p.drawText(QRectF(dst.x() - 80, dst.y() - 50, 160, 16), Qt.AlignCenter, note)
+
+        # 命中反馈波纹
+        if self._fx is not None:
+            t0, fx_x, fx_y, ok = self._fx
+            k = min(1.0, (time.monotonic() - t0) / 0.8)
+            color = QColor(C["ok"] if ok else C["danger"])
+            ring = QColor(color)
+            ring.setAlpha(int(225 * (1 - k)))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(ring, 2.2))
+            q = self._pt(fx_x, fx_y)
+            p.drawEllipse(q, 6 + 44 * k, 6 + 44 * k)
+            if k < 0.35:
+                glow = QColor(color)
+                glow.setAlpha(int(150 * (1 - k / 0.35)))
+                p.setPen(Qt.NoPen)
+                p.setBrush(glow)
+                p.drawEllipse(q, 7, 7)
         f = QFont(self.font())
         f.setPointSizeF(8.5)
         f.setBold(True)
@@ -253,6 +286,7 @@ class ScenePage(QWidget):
         self._timer.start()
 
         ctl.shot.connect(lambda _r: self._refresh_hits())
+        self._seen_shots: int | None = None      # 首次刷新只对账，不播旧弹的波纹
         self._refresh_hits()
 
     # ------------------------------------------------------------------ 构建
@@ -491,6 +525,12 @@ class ScenePage(QWidget):
         self.k_hits.set(str(n), "有效命中次数")
         view = getattr(self, "board", None)
         if view is not None:                 # __init__ 首次调用时视图还没建好
-            view.set_impacts([(s.distance_m, s.off_x_mm / 1000.0, s.hit)
-                              for s in self.ctl.session.shots])
+            shots = self.ctl.session.shots
+            view.set_impacts([(s.distance_m, s.off_x_mm / 1000.0, s.hit) for s in shots])
+            if self._seen_shots is not None and len(shots) > self._seen_shots:
+                last = shots[-1]
+                ty = (POS_OUTPOST[1] if abs(last.distance_m - TARGET_DISTANCE["前哨站"]) < 0.3
+                      else POS_BASE_ENEMY[1] + POS_BASE_ENEMY[3] / 2)
+                view.flash(last.distance_m, ty + last.off_x_mm / 1000.0, last.hit)
+            self._seen_shots = len(shots)
             view.update()

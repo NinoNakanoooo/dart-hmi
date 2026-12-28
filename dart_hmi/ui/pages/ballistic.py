@@ -94,10 +94,13 @@ class View3D(QWidget):
         self.progress = 1.0
         self.measured: list[tuple[float, float]] = []
         self.spread: SpreadResult | None = None
+        self._end_idx = 0
         self.playing = False
         self.speed = 1.0
         self.loop = True
         self.follow = False
+        self._fx: list[dict] = []          # 命中反馈动画
+        self._fx_life = 1.5                # 反馈总时长（秒）
 
         self._last_drag: QPointF | None = None
         self._clock = time.monotonic()
@@ -110,6 +113,10 @@ class View3D(QWidget):
     def set_trajectory(self, traj: Trajectory | None, ref: Trajectory | None,
                        cond: Conditions, target: tuple[float, float, float, float, float] | None) -> None:
         self.traj, self.ref, self.cond, self.target = traj, ref, cond, target
+        self._end_idx = len(traj.pos) - 1 if traj is not None else 0
+        if traj is not None and traj.t_hit > 0:
+            # 命中后物理上停在靶面，积分数组却会继续算到落地，绘制必须截断
+            self._end_idx = int(np.clip(np.searchsorted(traj.t, traj.t_hit), 1, len(traj.t) - 1))
         if traj is not None:
             self.center = np.array([traj.ground[0] * 0.42, 0.0, max(0.9, traj.apex_m * 0.75)])
             self.cam_dist = float(np.clip(traj.ground[0] * 0.95, 9.0, 34.0))
@@ -134,19 +141,34 @@ class View3D(QWidget):
     def stop(self) -> None:
         self.playing = False
 
+    def _end_time(self) -> float:
+        if self.traj is None:
+            return 0.0
+        return self.traj.t_hit if self.traj.t_hit > 0 else self.traj.flight_time
+
     def _dart_index(self) -> int:
         if self.traj is None:
             return 0
-        t = self.progress * self.traj.flight_time
-        return int(np.clip(np.searchsorted(self.traj.t, t), 1, len(self.traj.t) - 1))
+        t = self.progress * self._end_time()
+        return int(np.clip(np.searchsorted(self.traj.t, t), 1, max(1, self._end_idx)))
 
     def _tick(self) -> None:
         now = time.monotonic()
         dt, self._clock = now - self._clock, now
+        if self._fx:
+            had = True
+            self._fx = [f for f in self._fx if now - f["t0"] < self._fx_life + 0.1]
+        else:
+            had = False
+        if had:
+            self.update()          # 动画中持续重绘；列表清空后再画一帧擦掉残影
         if not self.playing or self.traj is None:
             return
-        span = max(0.05, self.traj.flight_time)
-        self.progress += dt * self.speed / span
+        span = max(0.05, self._end_time())
+        nxt = self.progress + dt * self.speed / span
+        if nxt >= 1.0 >= self.progress:       # 本帧越过落点 -> 触发命中反馈
+            self._spawn_impact_fx()
+        self.progress = nxt
         if self.progress >= 1.0:
             if self.loop:
                 self.progress = 0.0
@@ -157,6 +179,43 @@ class View3D(QWidget):
             pos = self.traj.pos[self._dart_index()]
             self.center = 0.72 * self.center + 0.28 * pos
         self.progress_changed.emit(self.progress)
+        self.update()
+
+    # ------------------------------------------------------------------ 靶面
+    def plate_point(self, y: float, z: float) -> tuple[float, float, float]:
+        """把 x=靶距处的 (y, z) 偏差投影到水平靶面。
+
+        靶板与地面平行：高度差并不等于脱靶，而是让飞镖更晚/更早落到靶面高度，
+        按落点的斜率折算成纵向距离：x = x_t - (z - z_t)·vx/vz。
+        """
+        if self.target is None:
+            return (0.0, y, z)
+        x_t, _y_t, z_t, _w, _d = self.target
+        ratio = 0.0
+        if self.traj is not None and len(self.traj.pos) > 2:
+            i = min(getattr(self, "_end_idx", len(self.traj.pos) - 1), len(self.traj.pos) - 1)
+            if i >= 1:
+                vx = self.traj.pos[i][0] - self.traj.pos[i - 1][0]
+                vz = self.traj.pos[i][2] - self.traj.pos[i - 1][2]
+                if abs(vz) > 1e-6:
+                    ratio = vx / vz
+        return (x_t - (z - z_t) * ratio, y, z_t)
+
+    def _spawn_impact_fx(self) -> None:
+        if self.traj is None or self.traj.target_hit is None or self.target is None:
+            return
+        x_t, y_t, z_t, w, d = self.target
+        px, py, _ = self.plate_point(*self.traj.target_hit)
+        ok = abs(py - y_t) <= w / 2 and abs(px - x_t) <= d / 2
+        self.flash_hit(px, py, z_t, ok)
+
+    def trigger_impact(self) -> None:
+        """手动触发一次命中反馈（关键帧跳到"命中"时使用）。"""
+        self._spawn_impact_fx()
+
+    def flash_hit(self, x: float, y: float, z: float, ok: bool = True) -> None:
+        """在靶面 (x, y, z) 处播放命中/脱靶反馈。"""
+        self._fx.append({"t0": time.monotonic(), "p": (x, y, z), "ok": ok})
         self.update()
 
     # ------------------------------------------------------------------ 相机
@@ -220,11 +279,13 @@ class View3D(QWidget):
         self._draw_path(p, self.ref, QColor(90, 120, 150, 130), 1.2, dash=Qt.DashLine)
         self._draw_speed_path(p, self.traj)
         self._draw_spread(p)
+        self._draw_predicted_hit(p)
         self._draw_dart(p)
         self._draw_measured(p)
         self._draw_wind(p)
         self._draw_speed_legend(p)
         self._draw_hud(p)
+        self._draw_fx(p)
 
     def _draw_ground(self, p: QPainter) -> None:
         for x in range(0, 31, 2):
@@ -245,50 +306,64 @@ class View3D(QWidget):
                 p.drawText(QPointF(pts[0][0] - 8, pts[0][1] + 12), f"{x}m")
 
     def _draw_target(self, p: QPainter) -> None:
+        """水平靶板：与地面平行，飞镖从上方落下命中（不是竖着的靶墙）。"""
         if not self.target:
             return
-        x_t, y_t, z_t, w, h = self.target
-        # 地面定位环 + 竖直引导线 + 距离标签，解决远处靶板过小看不清的问题
-        ang = np.linspace(0, 2 * math.pi, 40)
-        ring = [(x_t + 0.55 * math.cos(a), y_t + 0.55 * math.sin(a), 0.01) for a in ang]
-        pts, z = self._project(ring)
-        if (z > 0.25).all():
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(qc(C["warn"], 150), 1.2, Qt.DashLine))
-            p.drawPolyline(QPolygonF([QPointF(a, b) for a, b in pts]))
-        self._line(p, (x_t, y_t, 0.0), (x_t, y_t, z_t - h / 2),
+        x_t, y_t, z_t, w, d = self.target
+        x0, x1 = x_t - d / 2, x_t + d / 2
+        y0, y1 = y_t - w / 2, y_t + w / 2
+
+        # 竖直引导线（靶位到地面）
+        self._line(p, (x_t, y_t, 0.0), (x_t, y_t, z_t - 0.035),
                    qc(C["warn"], 120), 1.0, dash=Qt.DotLine)
+
         # 支柱
-        self._poly(p, [(x_t, y_t - 0.05, 0), (x_t, y_t + 0.05, 0),
-                       (x_t, y_t + 0.05, z_t - h / 2), (x_t, y_t - 0.05, z_t - h / 2)],
-                   QColor(60, 74, 88))
-        # 靶板
-        board = [(x_t, y_t - w / 2, z_t - h / 2), (x_t, y_t + w / 2, z_t - h / 2),
-                 (x_t, y_t + w / 2, z_t + h / 2), (x_t, y_t - w / 2, z_t + h / 2)]
-        self._poly(p, board, QColor(36, 52, 66, 235), QColor(C["warn"]), 1.6)
-        # 靶环
-        ang = np.linspace(0, 2 * math.pi, 40)
-        for r, alpha in ((0.42, 200), (0.26, 230), (0.10, 255)):
-            rr = min(w, h) * r
-            circle = [(x_t - 0.004, y_t + rr * math.cos(a), z_t + rr * math.sin(a)) for a in ang]
-            pts, z = self._project(circle)
+        self._poly(p, [(x_t - 0.035, y_t - 0.035, 0), (x_t + 0.035, y_t - 0.035, 0),
+                       (x_t + 0.035, y_t - 0.035, z_t - 0.035), (x_t - 0.035, y_t - 0.035, z_t - 0.035)],
+                   QColor(58, 72, 86), QColor(90, 112, 130), 1.0)
+        self._poly(p, [(x_t + 0.035, y_t - 0.035, 0), (x_t + 0.035, y_t + 0.035, 0),
+                       (x_t + 0.035, y_t + 0.035, z_t - 0.035), (x_t + 0.035, y_t - 0.035, z_t - 0.035)],
+                   QColor(44, 56, 68), QColor(78, 96, 112), 1.0)
+
+        # 板厚侧面
+        self._poly(p, [(x0, y0, z_t - 0.03), (x1, y0, z_t - 0.03),
+                       (x1, y0, z_t), (x0, y0, z_t)],
+                   QColor(26, 38, 50, 245), QColor(150, 110, 60), 1.0)
+        self._poly(p, [(x1, y0, z_t - 0.03), (x1, y1, z_t - 0.03),
+                       (x1, y1, z_t), (x1, y0, z_t)],
+                   QColor(22, 32, 44, 245), QColor(150, 110, 60), 1.0)
+
+        # 靶面（俯视可见的整块板）
+        plate = [(x0, y0, z_t), (x1, y0, z_t), (x1, y1, z_t), (x0, y1, z_t)]
+        self._poly(p, plate, QColor(38, 54, 68, 250), QColor(C["warn"]), 1.8)
+
+        # 同心靶环（水平面上的矩形环）
+        for k, alpha in ((0.84, 150), (0.56, 200), (0.28, 240)):
+            hw, hd = w / 2 * k, d / 2 * k
+            loop = [(x_t - hd, y_t - hw, z_t + 0.002), (x_t + hd, y_t - hw, z_t + 0.002),
+                    (x_t + hd, y_t + hw, z_t + 0.002), (x_t - hd, y_t + hw, z_t + 0.002)]
+            pts, z = self._project(loop)
             if (z > 0.25).all():
                 p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(QColor(230, 120, 90, alpha), 1.2))
-                p.drawPolyline(QPolygonF([QPointF(a, b) for a, b in pts]))
-        p.setBrush(QColor(229, 72, 77))
-        p.setPen(Qt.NoPen)
-        c, zc = self._project([(x_t - 0.005, y_t, z_t)])
-        if zc[0] > 0.25:
-            p.drawEllipse(QPointF(*c[0]), 3, 3)
-        # 距离标签
-        lp, lz = self._project([(x_t, y_t, z_t + h / 2 + 0.35)])
+                p.setPen(QPen(QColor(230, 140, 90, alpha), 1.2))
+                p.drawPolygon(QPolygonF([QPointF(a, b) for a, b in pts]))
+
+        # 中心十字
+        p.setPen(QPen(QColor(229, 72, 77, 230), 1.4))
+        for a, b in (((x_t - d * 0.16, y_t, z_t + 0.003), (x_t + d * 0.16, y_t, z_t + 0.003)),
+                     ((x_t, y_t - w * 0.16, z_t + 0.003), (x_t, y_t + w * 0.16, z_t + 0.003))):
+            pts, z = self._project([a, b])
+            if (z > 0.25).all():
+                p.drawLine(QPointF(*pts[0]), QPointF(*pts[1]))
+
+        # 标签
+        lp, lz = self._project([(x_t + d / 2 + 0.12, y_t, z_t + 0.04)])
         if lz[0] > 0.25:
             f = QFont(self.font())
             f.setPointSizeF(8.0)
             p.setFont(f)
             p.setPen(QPen(QColor(C["warn"])))
-            p.drawText(QPointF(lp[0][0] - 24, lp[0][1]), f"靶 {x_t:.1f} m")
+            p.drawText(QPointF(lp[0][0] + 4, lp[0][1]), f"靶 {x_t:.1f} m · 高 {z_t:.2f} m")
 
     def _draw_launcher(self, p: QPainter) -> None:
         h = self.cond.height_m
@@ -308,6 +383,8 @@ class View3D(QWidget):
         if traj is None:
             return
         pos = traj.pos
+        if traj.t_hit > 0:                       # 参考弹道同样止于靶面
+            pos = pos[:int(np.clip(np.searchsorted(traj.t, traj.t_hit), 1, len(pos) - 1)) + 1]
         if dash:
             pts, z = self._project(pos)
             ok = z > 0.25
@@ -337,6 +414,8 @@ class View3D(QWidget):
         if traj is None or len(traj.pos) < 2:
             return
         pos, sp = traj.pos, traj.speed
+        end = min(getattr(self, "_end_idx", len(pos) - 1), len(pos) - 1)
+        pos, sp = pos[:end + 1], sp[:end + 1]
         pts, z = self._project(pos)
         n = len(pos)
 
@@ -363,38 +442,112 @@ class View3D(QWidget):
             p.drawLine(QPointF(*pts[i]), QPointF(*pts[j]))
 
     def _draw_spread(self, p: QPainter) -> None:
-        """靶面上的蒙特卡洛散布椭圆（1σ 实线、2σ 虚线），与理论单点落点对照。"""
+        """水平靶面上的蒙特卡洛散布椭圆（1σ 实线、2σ 虚线）。"""
         res = self.spread
         if res is None or self.target is None or len(res.samples) < 8:
             return
-        x_t, y_t, z_t = self.target[:3]
-        d = np.asarray(res.samples, dtype=float)
-        d = d[~np.isnan(d).any(axis=1)] - np.array([y_t, z_t])
-        if len(d) < 8:
+        x_t, y_t, z_t, _w, _d = self.target
+        mapped = np.array([self.plate_point(y, z)[:2] for y, z in np.asarray(res.samples)])
+        mapped = mapped[np.isfinite(mapped).all(axis=1)]
+        if len(mapped) < 8:
             return
-        vals, vecs = np.linalg.eigh(np.cov(d.T))
+        vals, vecs = np.linalg.eigh(np.cov((mapped - [x_t, y_t]).T))
         vals = np.clip(vals, 1e-9, None)
+        center = mapped.mean(axis=0)
         ang = np.linspace(0.0, 2.0 * math.pi, 56)
         circ = np.stack([np.cos(ang), np.sin(ang)], axis=1)
-        for k, color, width, style, fill in (
-            (2.0, qc(C["warn"], 200), 1.3, Qt.DashLine, None),
-            (1.0, qc(C["accent"], 230), 1.6, Qt.SolidLine, qc(C["accent"], 22)),
+        for k, width, style, fill in (
+            (2.0, 1.4, Qt.DashLine, None),
+            (1.0, 1.8, Qt.SolidLine, qc(C["accent"], 32)),
         ):
-            yz = (circ * (np.sqrt(vals) * k)) @ vecs.T + np.array([y_t, z_t])
-            ring = np.stack([np.full(len(ang), x_t - 0.012), yz[:, 0], yz[:, 1]], axis=1)
+            xy = (circ * (np.sqrt(vals) * k)) @ vecs.T + center
+            ring = np.stack([xy[:, 0], xy[:, 1], np.full(len(ang), z_t + 0.004)], axis=1)
             pts, z = self._project(ring)
             if (z <= 0.25).any():
                 continue
-            pen = QPen(color, width)
+            c = qc(C["purple"], 220) if k > 1 else qc(C["accent"], 235)
+            poly = QPolygonF([QPointF(a, b) for a, b in pts])
+            glow = QColor(c)
+            glow.setAlpha(55)
+            pen = QPen(glow, width + 3.2)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawPolygon(poly)
+            pen = QPen(c, width)
             pen.setStyle(style)
             p.setPen(pen)
             p.setBrush(QBrush(fill) if fill else Qt.NoBrush)
-            p.drawPolygon(QPolygonF([QPointF(a, b) for a, b in pts]))
-        c, zc = self._project([(x_t - 0.014, y_t, z_t)])
+            p.drawPolygon(poly)
+        c, zc = self._project([(center[0], center[1], z_t + 0.004)])
         if zc[0] > 0.25:
             p.setPen(QPen(qc(C["accent"], 220), 1.2))
             p.setBrush(QColor(C["accent"]))
             p.drawEllipse(QPointF(*c[0]), 2.6, 2.6)
+
+    def _draw_predicted_hit(self, p: QPainter) -> None:
+        """单条弹道的预测落点：画在靶面上，命中为绿、超差为黄。"""
+        if self.traj is None or self.traj.target_hit is None or self.target is None:
+            return
+        x_t, y_t, z_t, w, d = self.target
+        px, py, _ = self.plate_point(*self.traj.target_hit)
+        pts, z = self._project([(px, py, z_t + 0.005)])
+        if z[0] <= 0.25:
+            return
+        ok = abs(py - y_t) <= w / 2 and abs(px - x_t) <= d / 2
+        c = QPointF(*pts[0])
+        p.setPen(QPen(QColor(C["ok"] if ok else C["warn"]), 1.7))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(c, 5.4, 3.6)
+        p.drawLine(QPointF(c.x() - 10, c.y()), QPointF(c.x() - 3, c.y()))
+        p.drawLine(QPointF(c.x() + 3, c.y()), QPointF(c.x() + 10, c.y()))
+
+    def _draw_fx(self, p: QPainter) -> None:
+        """命中反馈：闪光 + 扩散双环 + 提示文字。"""
+        now = time.monotonic()
+        for fx in self._fx:
+            age = now - fx["t0"]
+            if age >= self._fx_life:
+                continue
+            k = min(1.0, age / (self._fx_life - 0.2))
+            pts, z = self._project([fx["p"]])
+            if z[0] <= 0.25:
+                continue
+            c = QPointF(*pts[0])
+            color = QColor(C["ok"] if fx["ok"] else C["danger"])
+
+            if age < 0.18:                          # 落点闪光
+                glow = QColor(color)
+                glow.setAlpha(int(160 * (1 - age / 0.18)))
+                p.setPen(Qt.NoPen)
+                p.setBrush(glow)
+                p.drawEllipse(c, 11, 8)
+
+            for delay, width in ((0.0, 2.6), (0.2, 1.4)):   # 扩散双环
+                kk = (k - delay) / max(1e-6, 1 - delay)
+                if kk <= 0 or kk > 1:
+                    continue
+                ring = QColor(color)
+                ring.setAlpha(int(215 * (1 - kk)))
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(ring, width))
+                p.drawEllipse(c, 8 + 54 * kk, (8 + 54 * kk) * 0.68)
+
+            if age < 1.1:                           # 命中 / 脱靶文字（带底衬，避免压在轨迹上看不清）
+                txt = QColor(color)
+                txt.setAlpha(int(255 * (1 - age / 1.1)))
+                box = QRectF(min(max(6.0, c.x() - 46), self.width() - 98),
+                             max(6.0, c.y() - 58 - 14 * k), 92, 20)
+                bg = QColor("#08111a")
+                bg.setAlpha(int(200 * (1 - age / 1.1)))
+                p.setPen(Qt.NoPen)
+                p.setBrush(bg)
+                p.drawRoundedRect(box, 4, 4)
+                f = QFont(self.font())
+                f.setPointSizeF(9.5)
+                f.setBold(True)
+                p.setFont(f)
+                p.setPen(QPen(txt))
+                p.drawText(box, Qt.AlignCenter, "命中" if fx["ok"] else "脱靶")
 
     def _draw_speed_legend(self, p: QPainter) -> None:
         if self.traj is None:
@@ -426,31 +579,35 @@ class View3D(QWidget):
         if n < 1e-9:
             return
         u = vel / n
-        tail = pos - u * 0.55
-        head = pos + u * 0.08
+        tail = pos - u * 0.40
+        head = pos + u * 0.06
         self._line(p, tail, head, QColor("#dbe6f2"), 3.2)
         self._line(p, tail, head, QColor(140, 220, 240, 90), 1.2)
         # 尾翼
         perp = np.cross(u, np.array([0.0, 1.0, 0.0]))
         if np.linalg.norm(perp) < 1e-6:
             perp = np.array([0.0, 0.0, 1.0])
-        perp = perp / np.linalg.norm(perp) * 0.12
-        self._poly(p, [tail - u * 0.12, tail - u * 0.02 + perp, tail + u * 0.04 + perp * 0.3],
+        perp = perp / np.linalg.norm(perp) * 0.065
+        self._poly(p, [tail - u * 0.07, tail - u * 0.01 + perp, tail + u * 0.03 + perp * 0.3],
                    qc("#12b5cb", 210))
-        self._poly(p, [tail - u * 0.12, tail - u * 0.02 - perp, tail + u * 0.04 - perp * 0.3],
+        self._poly(p, [tail - u * 0.07, tail - u * 0.01 - perp, tail + u * 0.03 - perp * 0.3],
                    qc("#e5484d", 210))
 
     def _draw_measured(self, p: QPainter) -> None:
+        """实测落点：投影到水平靶面，绿色 = 命中，红色 = 脱靶。"""
         if not self.measured or not self.target:
             return
-        x_t = self.target[0]
+        x_t, y_t, z_t, _w, _d = self.target
         for y, z in self.measured:
-            c, zc = self._project([(x_t - 0.01, y, z)])
+            px, py, _ = self.plate_point(y, z)
+            c, zc = self._project([(px, py, z_t + 0.006)])
             if zc[0] <= 0.25:
                 continue
-            p.setBrush(qc(C["ok"], 60))
-            p.setPen(QPen(QColor(C["ok"]), 1.2))
-            p.drawEllipse(QPointF(*c[0]), 4, 4)
+            hit = abs(py - y_t) <= self.target[3] / 2 and abs(px - x_t) <= self.target[4] / 2
+            color = QColor(C["ok"] if hit else C["danger"])
+            p.setBrush(qc(color.name(), 90))
+            p.setPen(QPen(color, 1.3))
+            p.drawEllipse(QPointF(*c[0]), 4.2, 3.2)
 
     def _draw_wind(self, p: QPainter) -> None:
         ws = self.cond.wind_speed
@@ -479,11 +636,12 @@ class View3D(QWidget):
         f.setPointSizeF(8.5)
         p.setFont(f)
         p.drawText(QRectF(12, 8, self.width() - 24, 18), Qt.AlignLeft,
-                   "三维弹道 · 左键旋转 · 滚轮缩放 · 双击复位 · 绿点 = 实测落点")
+                   "三维弹道 · 左键旋转 · 滚轮缩放 · 双击复位 · 靶面水平 · 绿点 = 实测落点")
         if self.traj is not None:
             p.setPen(QPen(QColor(C["accent"])))
+            place = self.target[0] if (self.target and self.traj.t_hit > 0) else self.traj.ground[0]
             p.drawText(QRectF(12, self.height() - 26, self.width() - 24, 18), Qt.AlignLeft,
-                       f"飞行 {self.traj.t_hit:.3f}s  落点 {self.traj.ground[0]:.2f} m  "
+                       f"飞行 {self._end_time():.3f}s  落点 {place:.2f} m  "
                        f"最高 {self.traj.apex_m:.2f} m")
 
     # ------------------------------------------------------------------ 交互
@@ -546,6 +704,7 @@ class BallisticPage(QWidget):
         self._build()
         self._load_cfg()
         self.view.progress_changed.connect(self._on_progress)
+        self.ctl.shot.connect(self._on_shot_feedback)
         self._auto.start(60)
 
     # ------------------------------------------------------------------ 构建
@@ -564,7 +723,7 @@ class BallisticPage(QWidget):
         kpi = QGridLayout()
         kpi.setSpacing(12)
         self.k_req = Kpi("所需力度", "kg", C["accent"])
-        self.k_land = Kpi("靶面落点 y / z", "mm", C["ok"])
+        self.k_land = Kpi("落点横向 / 纵向", "mm", C["ok"])
         self.k_fly = Kpi("飞行时间", "s", C["accent2"])
         self.k_wind = Kpi("风偏修正", "°", C["purple"])
         self.k_hit = Kpi("估算命中率", "%", C["warn"])
@@ -710,7 +869,7 @@ class BallisticPage(QWidget):
         self._row(g2, 1, "横向偏移", self.spin_ty, 1)
         self._row(g2, 2, "目标高度", self.spin_tz, 1)
         self._row(g2, 3, "靶面宽", self.spin_tw)
-        self._row(g2, 4, "靶面高", self.spin_th)
+        self._row(g2, 4, "靶面深", self.spin_th)
         fire.body.addLayout(g2)
         lay.addWidget(fire)
 
@@ -1049,10 +1208,11 @@ class BallisticPage(QWidget):
         self.view.set_measured(meas)
         hit = self.traj.target_hit
         if hit is not None:
-            dy = (hit[0] - self.target[1]) * 1000
-            dz = (hit[1] - self.target[2]) * 1000
-            self.k_land.set(f"{dy:+.0f} / {dz:+.0f}", "相对靶心")
-            ok = abs(dy) <= self.target[3] * 500 and abs(dz) <= self.target[4] * 500
+            px, py, _ = self.view.plate_point(*hit)
+            dy = (py - self.target[1]) * 1000.0
+            dx = (px - self.target[0]) * 1000.0
+            self.k_land.set(f"{dy:+.0f} / {dx:+.0f}", "横向 / 纵向")
+            ok = abs(dy) <= self.target[3] * 500 and abs(dx) <= self.target[4] * 500
             self.pill.set_state("命中" if ok else "未命中", C["ok"] if ok else C["warn"])
         else:
             self.k_land.set("—", "未到达靶面")
@@ -1064,10 +1224,11 @@ class BallisticPage(QWidget):
             self.k_req.set(f"{self.launch.tension_kg:.1f}", "当前架体力度")
         self.k_wind.set(f"{self.launch.yaw_deg:+.2f}", "当前 Yaw 偏置")
 
+        idx = min(self.view._end_idx, len(self.traj.speed) - 1)
         self.lbl_fwd.setText(
             f"出膛 {self.spec.muzzle_speed(self.launch.tension_kg):.1f} m/s · "
-            f"最高 {self.traj.apex_m:.2f} m · 落地 {self.traj.ground[0]:.2f} m · "
-            f"着靶速度 {self.traj.impact_speed:.1f} m/s · 着角 {self.traj.cross_angle_deg:.1f}°<br>"
+            f"最高 {self.traj.apex_m:.2f} m · 延伸落点 {self.traj.ground[0]:.2f} m · "
+            f"着靶速度 {self.traj.speed[idx]:.1f} m/s · 着角 {self.traj.cross_angle_deg:.1f}°<br>"
             f"空气密度 {self.cond.density:.3f} kg/m³ · 解算耗时 {ms:.1f} ms")
         self._save_cfg()
         self._update_time_label()
@@ -1145,14 +1306,29 @@ class BallisticPage(QWidget):
         ms = (time.perf_counter() - t0) * 1000
         self.spread = res
         self.view.set_spread(res)
-        self.k_hit.set(f"{res.hit_ratio * 100:.0f}", f"{res.n} 次抽样")
+
+        # 水平靶面判据：把每条弹道在 x=靶距处的 (y,z) 折算成靶面上的 (横向, 纵向)
+        x_t, y_t, _z_t, w, d = self.target
+        mapped = np.array([self.view.plate_point(y, z)[:2] for y, z in res.samples])
+        if len(mapped):
+            dx = mapped[:, 0] - x_t
+            dy = mapped[:, 1] - y_t
+            hit = (np.abs(dy) <= w / 2) & (np.abs(dx) <= d / 2)
+            ratio = float(hit.mean())
+            cep = float(np.percentile(np.hypot(dx, dy), 50) * 1000)
+            sy, sx = float(np.std(dy) * 1000), float(np.std(dx) * 1000)
+            my, mx = float(dy.mean() * 1000), float(dx.mean() * 1000)
+        else:
+            ratio = cep = sy = sx = my = mx = 0.0
+
+        self.k_hit.set(f"{ratio * 100:.0f}", f"{len(mapped)} 次抽样")
         self.lbl_mc.setText(
-            f"命中率 <b>{res.hit_ratio * 100:.1f}%</b> · CEP {res.cep_mm:.1f} mm<br>"
-            f"σy {res.sigma_y_mm:.1f} mm · σz {res.sigma_z_mm:.1f} mm<br>"
-            f"平均偏差 y {res.mean_y_mm:+.1f} mm / z {res.mean_z_mm:+.1f} mm<br>"
-            f"{res.n} 条弹道向量化积分，耗时 {ms:.0f} ms")
-        self.pill.set_state(f"命中率 {res.hit_ratio * 100:.0f}%",
-                            C["ok"] if res.hit_ratio > 0.75 else C["warn"])
+            f"命中率 <b>{ratio * 100:.1f}%</b> · CEP {cep:.1f} mm<br>"
+            f"σ 横向 {sy:.1f} mm · σ 纵向 {sx:.1f} mm<br>"
+            f"平均偏差 横向 {my:+.1f} mm / 纵向 {mx:+.1f} mm<br>"
+            f"{len(mapped)} 条弹道向量化积分，耗时 {ms:.0f} ms")
+        self.pill.set_state(f"命中率 {ratio * 100:.0f}%",
+                            C["ok"] if ratio > 0.75 else C["warn"])
 
     # ------------------------------------------------------------------ 下发
     def _play(self) -> None:
@@ -1166,8 +1342,19 @@ class BallisticPage(QWidget):
         self.view.playing = False
         self.view.progress = frac
         self.view.update()
+        if frac >= 0.999:
+            self.view.trigger_impact()       # 跳到"命中"时给一次反馈
         self.slider_t.setValue(round(frac * 1000))
         self._update_time_label()
+
+    def _on_shot_feedback(self, rec) -> None:
+        """真实发射回报到达时，在靶面播放命中/脱靶反馈。"""
+        if not self.target or abs(rec.distance_m - self.target[0]) > 0.5:
+            return
+        y = self.target[1] + rec.off_x_mm / 1000.0
+        z = self.target[2] + rec.off_y_mm / 1000.0
+        px, py, _ = self.view.plate_point(y, z)
+        self.view.flash_hit(px, py, self.target[2], bool(rec.hit))
 
     # ------------------------------------------------------------------ 时间轴
     def _seek(self, value: int) -> None:
@@ -1188,11 +1375,12 @@ class BallisticPage(QWidget):
         if self.traj is None:
             self.lbl_t.setText("t --")
             return
-        t = self.view.progress * self.traj.flight_time
+        t_end = self.view._end_time()
+        t = self.view.progress * t_end
         idx = self.view._dart_index()
         speed = float(self.traj.speed[idx])
         self.lbl_t.setText(
-            f"t {t:.3f} / {self.traj.flight_time:.3f} s　·　v {speed:.1f} m/s")
+            f"t {t:.3f} / {t_end:.3f} s　·　v {speed:.1f} m/s")
 
     def _apply_tension(self) -> None:
         tension = self.req_tension or self.spin_tension.value()
