@@ -213,6 +213,9 @@ class CalibrationPage(QWidget):
         self.plot = pg.PlotWidget()
         self.plot.setLabel("bottom", "距离", units="m")
         self.plot.setLabel("left", "拉力", units="kg")
+        # 固定左侧轴宽，否则 pyqtgraph 会把刻度数字旋转 90° 省空间
+        self.plot.getAxis("left").setWidth(54)
+        self.plot.getAxis("left").setStyle(autoExpandTextSpace=True)
         self.plot.showGrid(x=True, y=True, alpha=0.2)
         self.plot.setMenuEnabled(False)
         self.plot.getAxis("bottom").setPen(pg.mkPen("#2a3b4e"))

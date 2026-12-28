@@ -57,6 +57,7 @@ class FieldBoard(QWidget):
         self.setMouseTracking(True)
         self._hover = 0
         self._rects: dict[int, QRectF] = {}
+        self.impacts: list[tuple[float, float, bool]] = []
 
     # ------------------------------------------------------------ 坐标换算
     def _scale(self) -> tuple[float, float, float, float]:
@@ -75,6 +76,11 @@ class FieldBoard(QWidget):
         a = self._pt(box[0], box[1])
         b = self._pt(box[0] + box[2], box[1] + box[3])
         return QRectF(a, b)
+
+    def set_impacts(self, items: list[tuple[float, float, bool]]) -> None:
+        """实测落点：(距离 m, 横向偏移 m, 是否命中)。"""
+        self.impacts = list(items)
+        self.update()
 
     # ------------------------------------------------------------------ 绘制
     def paintEvent(self, _ev) -> None:  # noqa: N802
@@ -148,6 +154,35 @@ class FieldBoard(QWidget):
         p.drawLine(src, dst)
         mid = QPointF((src.x() + dst.x()) / 2, (src.y() + dst.y()) / 2)
         dist = TARGET_DISTANCE["前哨站" if sel_out else "基地"]
+
+        # 实测落点：横向偏移映射到场地 y 轴；同距离档才画，避免混档
+        ty = POS_OUTPOST[1] if sel_out else POS_BASE_ENEMY[1] + POS_BASE_ENEMY[3] / 2
+        hits = [it for it in self.impacts if abs(it[0] - dist) < 0.45]
+        if hits:
+            lats = [it[1] for it in hits]
+            sigma = 0.0
+            if len(lats) >= 3:
+                mean = sum(lats) / len(lats)
+                sigma = (sum((v - mean) ** 2 for v in lats) / len(lats)) ** 0.5
+                radius = max(10.0, 2.0 * sigma * sy)
+                p.setPen(QPen(QColor(18, 181, 203, 170), 1.1, Qt.DashLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(dst, radius, radius)
+            for dist_i, lat_m, ok in hits:
+                q = self._pt(dist_i, ty + lat_m)
+                p.setPen(QPen(QColor("#0b141b"), 1.2))
+                p.setBrush(QColor(C["ok"] if ok else C["danger"]))
+                p.drawEllipse(q, 3.8, 3.8)
+
+            hits_n = sum(1 for it in hits if it[2])
+            note = f"{hits_n}/{len(hits)} 命中"
+            if sigma > 0:
+                note += f" · 2σ {2 * sigma * 1000:.0f} mm"
+            f3 = QFont(self.font())
+            f3.setPointSizeF(8.0)
+            p.setFont(f3)
+            p.setPen(QPen(QColor(C["text_dim"])))
+            p.drawText(QRectF(dst.x() - 80, dst.y() - 50, 160, 16), Qt.AlignCenter, note)
         f = QFont(self.font())
         f.setPointSizeF(8.5)
         f.setBold(True)
@@ -454,3 +489,8 @@ class ScenePage(QWidget):
             elif s.hit and abs(s.distance_m - TARGET_DISTANCE["基地"]) < 0.3:
                 n += 1
         self.k_hits.set(str(n), "有效命中次数")
+        view = getattr(self, "board", None)
+        if view is not None:                 # __init__ 首次调用时视图还没建好
+            view.set_impacts([(s.distance_m, s.off_x_mm / 1000.0, s.hit)
+                              for s in self.ctl.session.shots])
+            view.update()

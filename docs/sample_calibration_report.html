@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>飞镖标定报告 · 2026-12-28 22:44:54</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0d1319; color: #d8e2ee; font-family: -apple-system,'Segoe UI','Microsoft YaHei UI',sans-serif;
+         font-size: 14px; line-height: 1.6; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 24px 48px; }
+  header { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap;
+            border-bottom: 1px solid #22303f; padding-bottom: 16px; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: 1px; }
+  h1 span { color: #12b5cb; }
+  .meta { color: #5b6b7d; font-size: 12px; margin-left: auto; }
+  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin: 20px 0; }
+  .kpi { background: #141c26; border: 1px solid #22303f; border-radius: 10px; padding: 12px 14px; }
+  .kpi-l { color: #8a9bb0; font-size: 12px; }
+  .kpi-v { font-size: 24px; font-weight: 700; font-family: 'Cascadia Mono','Consolas',monospace; margin: 2px 0; }
+  .kpi-s { color: #5b6b7d; font-size: 11px; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  .card { background: #141c26; border: 1px solid #22303f; border-radius: 10px; padding: 14px 16px; }
+  .card h2 { font-size: 13px; color: #8a9bb0; font-weight: 600; letter-spacing: 1px;
+              margin: 0 0 10px; text-transform: uppercase; }
+  .formula { font-family: 'Cascadia Mono','Consolas',monospace; font-size: 18px; color: #12b5cb; margin: 4px 0 6px; }
+  .coeff { font-family: 'Cascadia Mono','Consolas',monospace; color: #8a9bb0; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; color: #8a9bb0; font-weight: 600; padding: 6px 8px;
+        border-bottom: 1px solid #22303f; font-size: 11.5px; }
+  td { padding: 5px 8px; border-bottom: 1px solid #1a2532; font-family: 'Cascadia Mono','Consolas',monospace; }
+  td.muted, .muted { color: #5b6b7d; font-family: inherit; }
+  .ok { color: #22c55e; } .bad { color: #e5484d; }
+  ul.tips { margin: 6px 0 0; padding-left: 20px; }
+  ul.tips li { margin: 4px 0; color: #d8e2ee; }
+  footer { margin-top: 24px; color: #5b6b7d; font-size: 11.5px;
+            border-top: 1px solid #22303f; padding-top: 12px; display: flex; gap: 16px; }
+  @media (max-width: 860px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  @media print { body { background: #fff; color: #111; }
+                  .kpi, .card { border-color: #ccc; background: #fafafa; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>飞镖标定<span>报告</span></h1>
+    <div class="meta">生成时间 2026-12-28 22:44:54　·　机器人 DART-01　·　操作者 飞镖组　·　模拟数据 · 示例报告</div>
+  </header>
+
+  <div class="kpis"><div class="kpi"><div class="kpi-l">标定点</div><div class="kpi-v" style="color:#12b5cb">7</div><div class="kpi-s">16.0 – 25.6 m</div></div><div class="kpi"><div class="kpi-l">拟合优度 R²</div><div class="kpi-v" style="color:#22c55e">0.99869</div><div class="kpi-s">越接近 1 越好</div></div><div class="kpi"><div class="kpi-l">残差 RMSE</div><div class="kpi-v" style="color:#f5a623">0.226 kg</div><div class="kpi-s">最大 0.350 kg</div></div><div class="kpi"><div class="kpi-l">阈值内占比</div><div class="kpi-v" style="color:#22c55e">100%</div><div class="kpi-s">命中阈值 60 mm</div></div><div class="kpi"><div class="kpi-l">质量评分</div><div class="kpi-v" style="color:#12b5cb">84</div><div class="kpi-s">B 级 · 可用，建议补 1–2 个远距离点</div></div></div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>拟合结果</h2>
+      <div class="formula">T = 1.3142·d + 7.406</div>
+      <div class="coeff">k = 1.31424 kg/m　·　b = 7.4056 kg　·　quad = 0.000000 kg/m²</div>
+    </div>
+
+    <div class="card">
+      <h2>拉力 - 距离拟合（虚线 = 残差）</h2>
+      <svg viewBox="0 0 720 340" width="100%" role="img" aria-label="拉力-距离拟合图" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="720" height="340" fill="#141c26" rx="10"/><line x1="68.7" y1="16" x2="68.7" y2="298" stroke="#22303f" stroke-width="1"/><text x="68.7" y="316" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="middle">15</text><line x1="202.9" y1="16" x2="202.9" y2="298" stroke="#22303f" stroke-width="1"/><text x="202.9" y="316" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="middle">17.5</text><line x1="337.1" y1="16" x2="337.1" y2="298" stroke="#22303f" stroke-width="1"/><text x="337.1" y="316" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="middle">20</text><line x1="471.2" y1="16" x2="471.2" y2="298" stroke="#22303f" stroke-width="1"/><text x="471.2" y="316" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="middle">22.5</text><line x1="605.4" y1="16" x2="605.4" y2="298" stroke="#22303f" stroke-width="1"/><text x="605.4" y="316" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="middle">25</text><line x1="58" y1="231.4" x2="702" y2="231.4" stroke="#22303f" stroke-width="1"/><text x="50" y="234.9" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="end">30</text><line x1="58" y1="153.9" x2="702" y2="153.9" stroke="#22303f" stroke-width="1"/><text x="50" y="157.4" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="end">35</text><line x1="58" y1="76.4" x2="702" y2="76.4" stroke="#22303f" stroke-width="1"/><text x="50" y="79.9" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="end">40</text><text x="380" y="332" fill="#8a9bb0" font-size="11" text-anchor="middle">距离 / m</text><text transform="translate(14,157) rotate(-90)" fill="#8a9bb0" font-size="11" text-anchor="middle">设定拉力 / kg</text><polyline points="58.0,280.1 68.9,275.9 79.8,271.8 90.7,267.7 101.7,263.5 112.6,259.4 123.5,255.2 134.4,251.1 145.3,247.0 156.2,242.8 167.2,238.7 178.1,234.5 189.0,230.4 199.9,226.2 210.8,222.1 221.7,218.0 232.6,213.8 243.6,209.7 254.5,205.5 265.4,201.4 276.3,197.3 287.2,193.1 298.1,189.0 309.1,184.8 320.0,180.7 330.9,176.5 341.8,172.4 352.7,168.3 363.6,164.1 374.5,160.0 385.5,155.8 396.4,151.7 407.3,147.5 418.2,143.4 429.1,139.3 440.0,135.1 450.9,131.0 461.9,126.8 472.8,122.7 483.7,118.6 494.6,114.4 505.5,110.3 516.4,106.1 527.4,102.0 538.3,97.8 549.2,93.7 560.1,89.6 571.0,85.4 581.9,81.3 592.8,77.1 603.8,73.0 614.7,68.9 625.6,64.7 636.5,60.6 647.4,56.4 658.3,52.3 669.3,48.1 680.2,44.0 691.1,39.9 702.0,35.7" fill="none" stroke="#22c55e" stroke-width="2.2" stroke-linecap="round"/><line x1="122.4" y1="254.6" x2="122.4" y2="255.6" stroke="#f5a623" stroke-width="1" stroke-dasharray="2 3" opacity="0.75"/><circle cx="122.4" cy="254.6" r="5" fill="#22c55e" stroke="#0d1319" stroke-width="1.4"/><line x1="122.4" y1="253.1" x2="122.4" y2="255.6" stroke="#f5a623" stroke-width="1" stroke-dasharray="2 3" opacity="0.75"/><circle cx="122.4" cy="253.1" r="5" fill="#22c55e" stroke="#0d1319" stroke-width="1.4"/><line x1="122.4" y1="259.3" x2="122.4" y2="255.6" stroke="#f5a623" stroke-width="1" stroke-dasharray="2 3" opacity="0.75"/><circle cx="122.4" cy="259.3" r="5" fill="#22c55e" stroke="#0d1319" stroke-width="1.4"/><line x1="637.6" y1="57.8" x2="637.6" y2="60.2" stroke="#f5a623" stroke-width="1" stroke-dasharray="2 3" opacity="0.75"/><circle cx="637.6" cy="57.8" r="5" fill="#22c55e" stroke="#0d1319" stroke-width="1.4"/><line x1="637.6" y1="54.7" x2="637.6" y2="60.2" stroke="#f5a623" stroke-width="1" stroke-dasharray="2 3" opacity="0.75"/><circle cx="637.6" cy="54.7" r="5" fill="#22c55e" stroke="#0d1319" stroke-width="1.4"/><line x1="637.6" y1="64.0" x2="637.6" y2="60.2" stroke="#f5a623" stroke-width="1" stroke-dasharray="2 3" opacity="0.75"/><circle cx="637.6" cy="64.0" r="5" fill="#22c55e" stroke="#0d1319" stroke-width="1.4"/><line x1="637.6" y1="64.0" x2="637.6" y2="60.2" stroke="#f5a623" stroke-width="1" stroke-dasharray="2 3" opacity="0.75"/><circle cx="637.6" cy="64.0" r="5" fill="#22c55e" stroke="#0d1319" stroke-width="1.4"/></svg>
+    </div>
+
+    <div class="card">
+      <h2>残差分布</h2>
+      <svg viewBox="0 0 720 220" width="100%" role="img" aria-label="拟合残差图" xmlns="http://www.w3.org/2000/svg"><rect width="720" height="220" fill="#141c26" rx="10"/><rect x="58" y="11.3" width="644" height="173.4" fill="#12b5cb" opacity="0.07"/><line x1="58" y1="98.0" x2="702" y2="98.0" stroke="#22303f" stroke-width="1.4"/><text x="50" y="102.0" fill="#5b6b7d" font-size="11" font-family="'Cascadia Mono','Consolas',monospace" text-anchor="end">0</text><line x1="122.4" y1="98.0" x2="122.4" y2="85.2" stroke="#22c55e" stroke-width="2"/><circle cx="122.4" cy="85.2" r="3.4" fill="#22c55e"/><line x1="122.4" y1="98.0" x2="122.4" y2="66.0" stroke="#22c55e" stroke-width="2"/><circle cx="122.4" cy="66.0" r="3.4" fill="#22c55e"/><line x1="122.4" y1="98.0" x2="122.4" y2="142.8" stroke="#22c55e" stroke-width="2"/><circle cx="122.4" cy="142.8" r="3.4" fill="#22c55e"/><line x1="637.6" y1="98.0" x2="637.6" y2="69.2" stroke="#22c55e" stroke-width="2"/><circle cx="637.6" cy="69.2" r="3.4" fill="#22c55e"/><line x1="637.6" y1="98.0" x2="637.6" y2="30.8" stroke="#22c55e" stroke-width="2"/><circle cx="637.6" cy="30.8" r="3.4" fill="#22c55e"/><line x1="637.6" y1="98.0" x2="637.6" y2="146.0" stroke="#22c55e" stroke-width="2"/><circle cx="637.6" cy="146.0" r="3.4" fill="#22c55e"/><line x1="637.6" y1="98.0" x2="637.6" y2="146.0" stroke="#22c55e" stroke-width="2"/><circle cx="637.6" cy="146.0" r="3.4" fill="#22c55e"/><text x="380" y="212" fill="#8a9bb0" font-size="11" text-anchor="middle">距离 / m　（阴影带 = ±2σ，σ = 0.226 kg）</text></svg>
+    </div>
+
+    <div class="card">
+      <h2>分组统计（组内 σ = 绕质心散布）</h2>
+      <table>
+        <thead><tr><th>距离</th><th>发数</th><th>平均拉力 kg</th><th>平均 X mm</th>
+        <th>平均 Y mm</th><th>平均半径 mm</th><th>组内 σ mm</th><th>最大半径 mm</th><th>全达标</th></tr></thead>
+        <tbody><tr><td>16.0 m</td><td>3</td><td>28.43</td><td>+6.0</td><td>-1.7</td><td>8.5</td><td>5.8</td><td>9.4</td><td class="ok">是</td></tr><tr><td>25.6 m</td><td>4</td><td>41.05</td><td>+10.0</td><td>-10.2</td><td>15.2</td><td>5.6</td><td>18.8</td><td class="ok">是</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>标定点明细（按偏差从大到小）</h2>
+      <table>
+        <thead><tr><th>#</th><th>距离 m</th><th>拉力 kg</th><th>X mm</th>
+        <th>Y mm</th><th>半径 mm</th><th>判定</th><th>备注</th></tr></thead>
+        <tbody><tr><td>1</td><td>25.60</td><td>41.40</td><td>+17</td><td>-8</td><td>18.8</td><td class="ok">达标</td><td class='muted'>第6发</td></tr><tr><td>2</td><td>25.60</td><td>41.20</td><td>+5</td><td>-14</td><td>14.9</td><td class="ok">达标</td><td class='muted'>第5发</td></tr><tr><td>3</td><td>25.60</td><td>40.80</td><td>+12</td><td>-7</td><td>13.9</td><td class="ok">达标</td><td class='muted'>第7发</td></tr><tr><td>4</td><td>25.60</td><td>40.80</td><td>+6</td><td>-12</td><td>13.4</td><td class="ok">达标</td><td class='muted'>第8发</td></tr><tr><td>5</td><td>16.00</td><td>28.50</td><td>+5</td><td>-8</td><td>9.4</td><td class="ok">达标</td><td class='muted'>第1发</td></tr><tr><td>6</td><td>16.00</td><td>28.20</td><td>+6</td><td>+6</td><td>8.5</td><td class="ok">达标</td><td class='muted'>第3发</td></tr><tr><td>7</td><td>16.00</td><td>28.60</td><td>+7</td><td>-3</td><td>7.6</td><td class="ok">达标</td><td class='muted'>第2发</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>结论与建议</h2>
+      <ul class="tips"><li>数据质量良好：可以下发标定表并存入 Flash，随后做 4 发一组验收。</li></ul>
+    </div>
+  </div>
+
+  <footer>
+    <span>DART HMI v1.1.0</span>
+    <span>协议 v1 · AA55 + CRC16/CCITT-FALSE</span>
+    <span>质量评分 = 0.45·R² + 0.35·残差 + 0.20·达标率</span>
+  </footer>
+</div>
+</body>
+</html>

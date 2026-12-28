@@ -9,11 +9,13 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -60,6 +62,7 @@ class MainWindow(QMainWindow):
         self.cfg = AppConfig()
         self.ctl = Controller(self.cfg, self)
         self._pages: dict[int, QWidget] = {}
+        self._scrolls: dict[int, QScrollArea] = {}
         self.setWindowTitle("飞镖机器人上位机  ·  DART HMI")
         self.resize(1560, 940)
         self.setStyleSheet(QSS)
@@ -128,18 +131,27 @@ class MainWindow(QMainWindow):
             return page
         cls = NAV[idx][1]
         page = cls() if cls is ProtocolPage else cls(self.ctl)
+        # 页面内容普遍比 1366×768 的笔记本屏幕高，套一层滚动容器避免底部按钮被裁掉
+        scroll = QScrollArea()
+        scroll.setObjectName("PageScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(page)
+
         old = self.stack.widget(idx)
         self.stack.removeWidget(old)
-        self.stack.insertWidget(idx, page)
+        self.stack.insertWidget(idx, scroll)
         old.deleteLater()
         self._pages[idx] = page
+        self._scrolls[idx] = scroll
         return page
 
     def goto_page(self, idx: int) -> None:
         if not 0 <= idx < len(NAV):
             return
         page = self._page_at(idx)
-        self.stack.setCurrentWidget(page)
+        self.stack.setCurrentWidget(self._scrolls[idx])
         btn = self.nav_group.button(idx)
         if btn is not None:
             btn.setChecked(True)

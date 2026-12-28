@@ -9,6 +9,15 @@ import numpy as np
 
 from . import protocol as P
 
+# 内部时间轴统一用 time.monotonic()：不会被用户改系统时间或 NTP 校时打乱，
+# 波形窗口、超时判断都依赖它的单调性。展示给用户时才换算成墙钟。
+_WALL_OFFSET = time.time() - time.monotonic()
+
+
+def wall_time(ts: float) -> float:
+    """把 monotonic 时间戳换算为墙钟时间（epoch 秒）。"""
+    return ts + _WALL_OFFSET
+
 
 # --------------------------------------------------------------------- 遥测快照
 @dataclass
@@ -177,7 +186,7 @@ class ShotRecord:
 
     @property
     def time_str(self) -> str:
-        return time.strftime("%H:%M:%S", time.localtime(self.ts))
+        return time.strftime("%H:%M:%S", time.localtime(wall_time(self.ts)))
 
 
 @dataclass
@@ -189,7 +198,7 @@ class EventRecord:
 
     @property
     def time_str(self) -> str:
-        return time.strftime("%H:%M:%S", time.localtime(self.ts))
+        return time.strftime("%H:%M:%S", time.localtime(wall_time(self.ts)))
 
     @property
     def level_name(self) -> str:

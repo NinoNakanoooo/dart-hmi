@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from ...core import protocol as P
 from ...core.config import LOG_DIR
 from ...core.controller import Controller
+from ...core.model import wall_time
 from ..replay import ReplayPlayer
 from ..theme import C
 from ..widgets import Card, Kpi, PageHeader, make_table
@@ -238,7 +239,7 @@ class MonitorPage(QWidget):
         self._refresh_stats()
 
     def _fill_row(self, row: int, f: P.Frame) -> None:
-        ts = time.strftime("%H:%M:%S", time.localtime(f.ts or time.time()))
+        ts = time.strftime("%H:%M:%S", time.localtime(wall_time(f.ts or time.monotonic())))
         vals = [f"{ts}.{int(((f.ts or time.time()) % 1) * 1000):03d}",
                 "TX →" if f.direction == "tx" else "← RX",
                 f"0x{f.cmd:02X} {f.cmd_name}", str(f.seq), str(len(f.payload)), f.hex]

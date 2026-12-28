@@ -169,6 +169,9 @@ QSlider::handle:horizontal {{
 }}
 QSlider::handle:horizontal:hover {{ background: #ffffff; }}
 
+QScrollArea#PageScroll {{ background: {C['bg']}; border: none; }}
+QScrollArea#PageScroll > QWidget > QWidget {{ background: {C['bg']}; }}
+
 QDialog#Palette {{ background: transparent; }}
 QFrame#PalettePanel {{
     background: #101821; border: 1px solid #2a3b4e; border-radius: 12px;

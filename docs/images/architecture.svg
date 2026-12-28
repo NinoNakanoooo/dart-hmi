@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 640" width="1240" height="640" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrow-loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0d9488"/>
+    </marker>
+  </defs>
+
+  <rect width="1240" height="640" fill="#f8fafc"/>
+  <text x="32" y="44" font-size="21" font-weight="700" fill="#0f172a">DART HMI 系统结构</text>
+  <text x="32" y="70" font-size="12.5" fill="#64748b">真机与模拟下位机共用同一条解析链路：界面看到的每一个数字，都来自同一套协议实现。</text>
+
+  <!-- 上位机 -->
+  <rect x="28" y="96" width="318" height="392" rx="12" fill="#ffffff" stroke="#99f6e4" stroke-width="1.5"/>
+  <rect x="28" y="96" width="318" height="40" rx="12" fill="#ccfbf1"/>
+  <rect x="28" y="124" width="318" height="12" fill="#ccfbf1"/>
+  <text x="48" y="122" font-size="14" font-weight="700" fill="#0f766e">上位机 · PySide6</text>
+  <text x="48" y="158" font-size="11.5" fill="#64748b">11 个页面 · 命令面板 · 主题统一</text>
+
+  <g font-size="12" fill="#1e293b">
+    <rect x="46" y="174" width="282" height="30" rx="7" fill="#f0fdfa"/>
+    <text x="60" y="194">总览 / 赛场场景 / 发射记录</text>
+    <rect x="46" y="212" width="282" height="30" rx="7" fill="#f0fdfa"/>
+    <text x="60" y="232">三维弹道：RK4 · 反解 · 蒙特卡洛</text>
+    <rect x="46" y="250" width="282" height="30" rx="7" fill="#f0fdfa"/>
+    <text x="60" y="270">标定拟合 + 质量评分 + HTML 报告</text>
+    <rect x="46" y="288" width="282" height="30" rx="7" fill="#f0fdfa"/>
+    <text x="60" y="308">实时波形（电流 / 拉力 / 角度）</text>
+    <rect x="46" y="326" width="282" height="30" rx="7" fill="#f0fdfa"/>
+    <text x="60" y="346">会话录制 / 倍速回放（JSONL）</text>
+    <rect x="46" y="364" width="282" height="30" rx="7" fill="#f0fdfa"/>
+    <text x="60" y="384">参数调校：72 项 · 校验 · 存 Flash</text>
+    <rect x="46" y="402" width="282" height="30" rx="7" fill="#f0fdfa"/>
+    <text x="60" y="422">赛前自检 / 通信监视 / 协议文档</text>
+  </g>
+  <text x="48" y="466" font-size="11.5" fill="#64748b">Ctrl+K 搜索命令 · Ctrl+1…0 切页</text>
+
+  <!-- 链路层 -->
+  <rect x="386" y="150" width="188" height="286" rx="12" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.5"/>
+  <rect x="386" y="150" width="188" height="40" rx="12" fill="#dbeafe"/>
+  <rect x="386" y="178" width="188" height="12" fill="#dbeafe"/>
+  <text x="406" y="176" font-size="14" font-weight="700" fill="#1d4ed8">链路层</text>
+  <g font-size="11.5" fill="#1e293b">
+    <text x="406" y="216">帧解析 · AA55 + CRC16</text>
+    <text x="406" y="244">串口 921 600 bps</text>
+    <text x="406" y="272">粘包 / 半包 / 噪声重同步</text>
+    <text x="406" y="300">心跳 100 ms · 超时看门狗</text>
+  </g>
+  <rect x="402" y="322" width="156" height="92" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+  <text x="414" y="344" font-size="11.5" font-weight="700" fill="#475569">模拟下位机</text>
+  <text x="414" y="364" font-size="10.5" fill="#64748b">同协议 · 同状态机</text>
+  <text x="414" y="382" font-size="10.5" fill="#64748b">无硬件也能跑通全流程</text>
+  <text x="414" y="400" font-size="10.5" fill="#64748b">含故障注入与整定参数</text>
+
+  <!-- STM32 -->
+  <rect x="614" y="96" width="286" height="392" rx="12" fill="#ffffff" stroke="#fde68a" stroke-width="1.5"/>
+  <rect x="614" y="96" width="286" height="40" rx="12" fill="#fef3c7"/>
+  <rect x="614" y="124" width="286" height="12" fill="#fef3c7"/>
+  <text x="634" y="122" font-size="14" font-weight="700" fill="#b45309">STM32 · dart_proto</text>
+  <text x="634" y="158" font-size="11.5" fill="#64748b">不依赖 HAL，只需实现 dart_port.h</text>
+  <g font-size="12" fill="#1e293b">
+    <rect x="632" y="174" width="250" height="30" rx="7" fill="#fffbeb"/>
+    <text x="646" y="194">dart_protocol.c 组帧 / 解帧</text>
+    <rect x="632" y="212" width="250" height="30" rx="7" fill="#fffbeb"/>
+    <text x="646" y="232">dart_params.c 72 项 + Flash</text>
+    <rect x="632" y="250" width="250" height="30" rx="7" fill="#fffbeb"/>
+    <text x="646" y="270">dart_state.c 状态机 / 联锁</text>
+    <rect x="632" y="288" width="250" height="30" rx="7" fill="#fffbeb"/>
+    <text x="646" y="308">急停 / 清故障 / 自检</text>
+  </g>
+  <text x="634" y="346" font-size="11.5" fill="#64748b">参数 700–702：k / b / quad</text>
+  <text x="634" y="366" font-size="11.5" fill="#64748b">707：标定版本号（防止旧表下发）</text>
+  <text x="634" y="386" font-size="11.5" fill="#64748b">703：yaw 零点偏移</text>
+  <text x="634" y="424" font-size="11" fill="#94a3b8">MSVC 冒烟测试 · C/Python 交叉校验</text>
+  <text x="634" y="446" font-size="11" fill="#94a3b8">tools/crosscheck_c.py 防止两端漂移</text>
+  <text x="634" y="468" font-size="11" fill="#94a3b8">CI：pytest 69 例 + ruff</text>
+
+  <!-- 执行机构 -->
+  <rect x="930" y="96" width="282" height="392" rx="12" fill="#ffffff" stroke="#fecaca" stroke-width="1.5"/>
+  <rect x="930" y="96" width="282" height="40" rx="12" fill="#fee2e2"/>
+  <rect x="930" y="124" width="282" height="12" fill="#fee2e2"/>
+  <text x="950" y="122" font-size="14" font-weight="700" fill="#b91c1c">执行机构</text>
+  <g font-size="12" fill="#1e293b">
+    <rect x="948" y="174" width="246" height="30" rx="7" fill="#fef2f2"/>
+    <text x="962" y="194">M8010 储能电机（拉力闭环）</text>
+    <rect x="948" y="212" width="246" height="30" rx="7" fill="#fef2f2"/>
+    <text x="962" y="232">2006 Yaw 电机</text>
+    <rect x="948" y="250" width="246" height="30" rx="7" fill="#fef2f2"/>
+    <text x="962" y="270">6020 转盘 / 供弹</text>
+    <rect x="948" y="288" width="246" height="30" rx="7" fill="#fef2f2"/>
+    <text x="962" y="308">触发板 · 开闸 / 关闸</text>
+  </g>
+  <text x="950" y="346" font-size="11.5" fill="#64748b">飞镖 → 靶面 / 前哨站 / 基地</text>
+  <text x="950" y="366" font-size="11.5" fill="#64748b">落点偏差：X / Y（毫米级）</text>
+  <text x="950" y="392" font-size="11" fill="#94a3b8">安全联锁：开闸才允许发射</text>
+  <text x="950" y="412" font-size="11" fill="#94a3b8">急停锁存：必须先清故障再复位</text>
+  <text x="950" y="432" font-size="11" fill="#94a3b8">过热 / 低压 / 卡弹 / 蓄力超时</text>
+
+  <!-- 横向箭头 -->
+  <line x1="346" y1="290" x2="382" y2="290" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="574" y1="290" x2="610" y2="290" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="900" y1="290" x2="926" y2="290" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- 闭环反馈 -->
+  <rect x="28" y="516" width="1184" height="88" rx="12" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.4" stroke-dasharray="7 5"/>
+  <text x="48" y="546" font-size="13" font-weight="700" fill="#0f766e">标定闭环</text>
+  <text x="48" y="572" font-size="12" fill="#334155">实测落点 → 最小二乘拟合 k / b / quad → 0x0A 写参数 → Flash 持久化 → 下一组 4 发验收</text>
+  <text x="48" y="592" font-size="11" fill="#64748b">同一批数据可导出为自包含 HTML 报告（内联 SVG 拟合图与残差图），用于队内复盘与裁判席留档。</text>
+  <line x1="1140" y1="562" x2="1140" y2="492" stroke="#0d9488" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <line x1="1140" y1="492" x2="220" y2="492" stroke="#0d9488" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrow-loop)"/>
+  <text x="560" y="486" font-size="11" fill="#0f766e">落点回灌：修正模型与标定表</text>
+</svg>
