@@ -93,6 +93,8 @@ class View3D(QWidget):
         self.measured: list[tuple[float, float]] = []
         self.spread: SpreadResult | None = None
         self._end_idx = 0
+        self._plate_idx = 0              # 靶面处的积分下标（用于落角斜率）
+        self._hit_ok = False             # 标称弹道是否真的落在靶板上
         self.playing = False
         self.speed = 1.0
         self.loop = True
@@ -111,13 +113,18 @@ class View3D(QWidget):
     def set_trajectory(self, traj: Trajectory | None, ref: Trajectory | None,
                        cond: Conditions, target: tuple[float, float, float, float, float] | None) -> None:
         self.traj, self.ref, self.cond, self.target = traj, ref, cond, target
+        self._plate_idx = 0
+        self._hit_ok = False
         self._end_idx = len(traj.pos) - 1 if traj is not None else 0
-        if traj is not None and traj.t_hit > 0:
-            # 命中后物理上停在靶面，积分数组却会继续算到落地，绘制必须截断
-            self._end_idx = int(np.clip(np.searchsorted(traj.t, traj.t_hit), 1, len(traj.t) - 1))
         if traj is not None:
+            if traj.t_hit > 0:
+                self._plate_idx = int(np.clip(np.searchsorted(traj.t, traj.t_hit), 1, len(traj.t) - 1))
+            self._hit_ok = self._nominal_on_plate()
+            # 命中：绘制停在靶面；脱靶：继续画到真实地面落点
+            self._end_idx = self._plate_idx if self._hit_ok else len(traj.pos) - 1
             # 自动取景：以靶位为远端、按视口宽高比反算相机距离，竖直的视图也不会把靶板裁掉
-            x_far = (self.target[0] + 0.8) if self.target else float(traj.ground[0])
+            x_far = max((self.target[0] + 0.8) if self.target else 0.0,
+                        float(traj.ground[0]) + 0.3)
             self.center = np.array([x_far * 0.45, 0.0, max(0.9, traj.apex_m * 0.8)])
             aspect = max(0.55, self.width() / max(1, self.height()))
             half = max(1.5, x_far - self.center[0])
@@ -147,7 +154,7 @@ class View3D(QWidget):
     def _end_time(self) -> float:
         if self.traj is None:
             return 0.0
-        return self.traj.t_hit if self.traj.t_hit > 0 else self.traj.flight_time
+        return self.traj.t_hit if self._hit_ok else self.traj.flight_time
 
     def _dart_index(self) -> int:
         if self.traj is None:
@@ -185,6 +192,15 @@ class View3D(QWidget):
         self.update()
 
     # ------------------------------------------------------------------ 靶面
+    def _slope(self) -> float:
+        """靶面处的落角斜率 vx/vz（负值），用于把高度差折算成纵向距离。"""
+        if self.traj is None or len(self.traj.pos) < 2 or self._plate_idx < 1:
+            return 0.0
+        i = int(np.clip(self._plate_idx, 1, len(self.traj.pos) - 1))
+        vx = self.traj.pos[i][0] - self.traj.pos[i - 1][0]
+        vz = self.traj.pos[i][2] - self.traj.pos[i - 1][2]
+        return float(vx / vz) if abs(vz) > 1e-6 else 0.0
+
     def plate_point(self, y: float, z: float) -> tuple[float, float, float]:
         """把 x=靶距处的 (y, z) 偏差投影到水平靶面。
 
@@ -194,23 +210,31 @@ class View3D(QWidget):
         if self.target is None:
             return (0.0, y, z)
         x_t, _y_t, z_t, _w, _d = self.target
-        ratio = 0.0
-        if self.traj is not None and len(self.traj.pos) > 2:
-            i = min(getattr(self, "_end_idx", len(self.traj.pos) - 1), len(self.traj.pos) - 1)
-            if i >= 1:
-                vx = self.traj.pos[i][0] - self.traj.pos[i - 1][0]
-                vz = self.traj.pos[i][2] - self.traj.pos[i - 1][2]
-                if abs(vz) > 1e-6:
-                    ratio = vx / vz
-        return (x_t - (z - z_t) * ratio, y, z_t)
+        return (x_t - (z - z_t) * self._slope(), y, z_t)
+
+    def ground_point(self, y: float, z: float) -> tuple[float, float, float]:
+        """脱靶时按同一落角把靶面点延伸到地面，给出真实落地坐标。"""
+        px, py, _ = self.plate_point(y, z)
+        if self.target is None:
+            return (px, py, 0.0)
+        return (px - self.target[2] * self._slope(), py, 0.0)
+
+    def _nominal_on_plate(self) -> bool:
+        if self.traj is None or self.traj.target_hit is None or self.target is None:
+            return False
+        x_t, y_t, _z_t, w, d = self.target
+        px, py, _ = self.plate_point(*self.traj.target_hit)
+        return abs(px - x_t) <= d / 2 and abs(py - y_t) <= w / 2
 
     def _spawn_impact_fx(self) -> None:
-        if self.traj is None or self.traj.target_hit is None or self.target is None:
+        if self.traj is None:
             return
-        x_t, y_t, z_t, w, d = self.target
-        px, py, _ = self.plate_point(*self.traj.target_hit)
-        ok = abs(py - y_t) <= w / 2 and abs(px - x_t) <= d / 2
-        self.flash_hit(px, py, z_t, ok)
+        if self._hit_ok and self.traj.target_hit is not None and self.target is not None:
+            px, py, _ = self.plate_point(*self.traj.target_hit)
+            self.flash_hit(px, py, self.target[2], True)
+        else:                                   # 脱靶：反馈落在真实地面落点
+            g = self.traj.ground
+            self.flash_hit(float(g[0]), float(g[1]), 0.0, False)
 
     def trigger_impact(self) -> None:
         """手动触发一次命中反馈（关键帧跳到"命中"时使用）。"""
@@ -285,6 +309,7 @@ class View3D(QWidget):
         self._draw_predicted_hit(p)
         self._draw_dart(p)
         self._draw_measured(p)
+        self._draw_ground_impact(p)
         self._draw_wind(p)
         self._draw_speed_legend(p)
         self._draw_hud(p)
@@ -398,8 +423,9 @@ class View3D(QWidget):
         if traj is None:
             return
         pos = traj.pos
-        if traj.t_hit > 0:                       # 参考弹道同样止于靶面
-            pos = pos[:int(np.clip(np.searchsorted(traj.t, traj.t_hit), 1, len(pos) - 1)) + 1]
+        if traj.t_hit > 0 and self._hit_ok:       # 参考弹道同样止于靶面；脱靶则画到地面
+            pts_idx = int(np.clip(np.searchsorted(traj.t, traj.t_hit), 1, len(pos) - 1))
+            pos = pos[:pts_idx + 1]
         if dash:
             pts, z = self._project(pos)
             ok = z > 0.25
@@ -500,17 +526,17 @@ class View3D(QWidget):
             p.drawEllipse(QPointF(*c[0]), 2.6, 2.6)
 
     def _draw_predicted_hit(self, p: QPainter) -> None:
-        """单条弹道的预测落点：画在靶面上，命中为绿、超差为黄。"""
-        if self.traj is None or self.traj.target_hit is None or self.target is None:
+        """单条弹道的预测落点：命中时画在靶面上；脱靶由地面落点标出。"""
+        if (self.traj is None or self.traj.target_hit is None or self.target is None
+                or not self._hit_ok):
             return
-        x_t, y_t, z_t, w, d = self.target
+        x_t, y_t, z_t, _w, _d = self.target
         px, py, _ = self.plate_point(*self.traj.target_hit)
         pts, z = self._project([(px, py, z_t + 0.005)])
         if z[0] <= 0.25:
             return
-        ok = abs(py - y_t) <= w / 2 and abs(px - x_t) <= d / 2
         c = QPointF(*pts[0])
-        p.setPen(QPen(QColor(C["ok"] if ok else C["warn"]), 1.7))
+        p.setPen(QPen(QColor(C["ok"]), 1.7))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(c, 5.4, 3.6)
         p.drawLine(QPointF(c.x() - 10, c.y()), QPointF(c.x() - 3, c.y()))
@@ -608,21 +634,57 @@ class View3D(QWidget):
         self._poly(p, [tail - u * 0.07, tail - u * 0.01 - perp, tail + u * 0.03 - perp * 0.3],
                    qc("#e5484d", 210))
 
+    @staticmethod
+    def _draw_x(p: QPainter, c: QPointF, color: QColor, size: float = 5.0,
+                width: float = 1.8) -> None:
+        p.setPen(QPen(color, width))
+        p.drawLine(QPointF(c.x() - size, c.y() - size), QPointF(c.x() + size, c.y() + size))
+        p.drawLine(QPointF(c.x() - size, c.y() + size), QPointF(c.x() + size, c.y() - size))
+
+    def _draw_ground_impact(self, p: QPainter) -> None:
+        """脱靶：标出飞镖真正落地的地面坐标（轨迹继续画到落地）。"""
+        if self.traj is None or self._hit_ok:
+            return
+        gx, gy = float(self.traj.ground[0]), float(self.traj.ground[1])
+        c, zc = self._project([(gx, gy, 0.01)])
+        if zc[0] <= 0.25:
+            return
+        col = QColor(C["danger"])
+        self._line(p, (gx, gy, 0.0), (gx, gy, 0.45),
+                   qc(C["danger"], 150), 1.1, dash=Qt.DotLine)
+        self._draw_x(p, QPointF(*c[0]), col, 5.5, 2.0)
+        f = QFont(self.font())
+        f.setPointSizeF(8.0)
+        p.setFont(f)
+        text = f"地面落点 {gx:.2f} m / 横向 {gy:+.2f} m"
+        tw = p.fontMetrics().horizontalAdvance(text)
+        lx = c[0][0] + 8
+        if lx + tw > self.width() - 6:
+            lx = c[0][0] - tw - 10
+        p.setPen(QPen(col))
+        p.drawText(QPointF(max(4.0, lx), c[0][1] - 5), text)
+
     def _draw_measured(self, p: QPainter) -> None:
-        """实测落点：投影到水平靶面，绿色 = 命中，红色 = 脱靶。"""
+        """实测落点：命中投影到靶面；脱靶额外画出外推后的地面落点。"""
         if not self.measured or not self.target:
             return
         x_t, y_t, z_t, _w, _d = self.target
         for y, z in self.measured:
             px, py, _ = self.plate_point(y, z)
-            c, zc = self._project([(px, py, z_t + 0.006)])
-            if zc[0] <= 0.25:
-                continue
             hit = abs(py - y_t) <= self.target[3] / 2 and abs(px - x_t) <= self.target[4] / 2
             color = QColor(C["ok"] if hit else C["danger"])
-            p.setBrush(qc(color.name(), 90))
-            p.setPen(QPen(color, 1.3))
-            p.drawEllipse(QPointF(*c[0]), 4.2, 3.2)
+            c, zc = self._project([(px, py, z_t + 0.006)])
+            if zc[0] > 0.25:
+                p.setBrush(qc(color.name(), 90))
+                p.setPen(QPen(color, 1.3))
+                p.drawEllipse(QPointF(*c[0]), 4.2, 3.2)
+            if not hit:
+                gx, gy, _ = self.ground_point(y, z)
+                gc, gz = self._project([(gx, gy, 0.012)])
+                if gz[0] > 0.25:
+                    self._line(p, (px, py, z_t), (gx, gy, 0.0),
+                               qc(C["danger"], 110), 1.0, dash=Qt.DotLine)
+                    self._draw_x(p, QPointF(*gc[0]), color, 3.6, 1.5)
 
     def _draw_wind(self, p: QPainter) -> None:
         ws = self.cond.wind_speed
@@ -651,12 +713,13 @@ class View3D(QWidget):
         f.setPointSizeF(8.5)
         p.setFont(f)
         p.drawText(QRectF(12, 8, self.width() - 24, 18), Qt.AlignLeft,
-                   "三维弹道 · 左键旋转 · 滚轮缩放 · 双击复位 · 靶面水平 · 绿点 = 实测落点")
+                   "三维弹道 · 左键旋转 · 滚轮缩放 · 双击复位 · 靶面水平 · 绿点 = 实测落点 · × = 脱靶地面点")
         if self.traj is not None:
             p.setPen(QPen(QColor(C["accent"])))
-            place = self.target[0] if (self.target and self.traj.t_hit > 0) else self.traj.ground[0]
+            place = (f"落点 {self.target[0]:.2f} m" if (self.target and self._hit_ok)
+                     else f"地面落点 {self.traj.ground[0]:.2f} m")
             p.drawText(QRectF(12, self.height() - 26, self.width() - 24, 18), Qt.AlignLeft,
-                       f"飞行 {self._end_time():.3f}s  落点 {place:.2f} m  "
+                       f"飞行 {self._end_time():.3f}s  {place}  "
                        f"最高 {self.traj.apex_m:.2f} m")
 
     # ------------------------------------------------------------------ 交互
@@ -1234,7 +1297,8 @@ class BallisticPage(QWidget):
         else:
             self.k_land.set("—", "未到达靶面")
             self.pill.set_state("落地提前", C["warn"])
-        self.k_fly.set(f"{self.traj.t_hit:.3f}", "到达靶面" if hit else "全程")
+        self.k_fly.set(f"{self.traj.t_hit if hit is not None and ok else self.traj.flight_time:.3f}",
+                       "到达靶面" if hit is not None and ok else "落地")
         if self.req_tension and abs(self.launch.tension_kg - self.req_tension) < 0.05:
             self.k_req.set(f"{self.launch.tension_kg:.2f}", "反解结果")
         else:
@@ -1244,7 +1308,8 @@ class BallisticPage(QWidget):
         idx = min(self.view._end_idx, len(self.traj.speed) - 1)
         self.lbl_fwd.setText(
             f"出膛 {self.spec.muzzle_speed(self.launch.tension_kg):.1f} m/s · "
-            f"最高 {self.traj.apex_m:.2f} m · 延伸落点 {self.traj.ground[0]:.2f} m · "
+            f"最高 {self.traj.apex_m:.2f} m · 地面落点 {self.traj.ground[0]:.2f} m / "
+            f"横向 {self.traj.ground[1]:+.2f} m · "
             f"着靶速度 {self.traj.speed[idx]:.1f} m/s · 着角 {self.traj.cross_angle_deg:.1f}°<br>"
             f"空气密度 {self.cond.density:.3f} kg/m³ · 解算耗时 {ms:.1f} ms")
         self._save_cfg()
@@ -1370,8 +1435,12 @@ class BallisticPage(QWidget):
             return
         y = self.target[1] + rec.off_x_mm / 1000.0
         z = self.target[2] + rec.off_y_mm / 1000.0
-        px, py, _ = self.view.plate_point(y, z)
-        self.view.flash_hit(px, py, self.target[2], bool(rec.hit))
+        if rec.hit:
+            px, py, _ = self.view.plate_point(y, z)
+            self.view.flash_hit(px, py, self.target[2], True)
+        else:                                   # 脱靶：反馈打在真实地面落点
+            gx, gy, _ = self.view.ground_point(y, z)
+            self.view.flash_hit(gx, gy, 0.0, False)
 
     # ------------------------------------------------------------------ 时间轴
     def _seek(self, value: int) -> None:
