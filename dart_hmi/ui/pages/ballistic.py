@@ -81,6 +81,7 @@ class View3D(QWidget):
         super().__init__(parent)
         self.setMinimumSize(520, 340)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)      # WASD 需要键盘焦点
         self.cam_yaw = -46.0
         self.cam_pitch = 18.0
         self.cam_dist = 26.0
@@ -103,6 +104,7 @@ class View3D(QWidget):
         self._fx_life = 1.5                # 反馈总时长（秒）
 
         self._last_drag: QPointF | None = None
+        self._keys: set[int] = set()       # WASD / Shift 按住状态
         self._clock = time.monotonic()
         self._timer = QTimer(self)
         self._timer.setInterval(16)
@@ -122,15 +124,20 @@ class View3D(QWidget):
             self._hit_ok = self._nominal_on_plate()
             # 命中：绘制停在靶面；脱靶：继续画到真实地面落点
             self._end_idx = self._plate_idx if self._hit_ok else len(traj.pos) - 1
-            # 自动取景：以靶位为远端、按视口宽高比反算相机距离，竖直的视图也不会把靶板裁掉
-            x_far = max((self.target[0] + 0.8) if self.target else 0.0,
-                        float(traj.ground[0]) + 0.3)
-            self.center = np.array([x_far * 0.45, 0.0, max(0.9, traj.apex_m * 0.8)])
-            aspect = max(0.55, self.width() / max(1, self.height()))
-            half = max(1.5, x_far - self.center[0])
-            self.cam_dist = float(np.clip(
-                half / (math.tan(math.radians(FOV) / 2.0) * aspect) * 1.12, 9.0, 42.0))
+            self._fit_camera()
         self.update()
+
+    def _fit_camera(self) -> None:
+        """自动取景：以靶位为远端、按视口宽高比反算相机距离，竖直的视图也不会把靶板裁掉。"""
+        if self.traj is None:
+            return
+        x_far = max((self.target[0] + 0.8) if self.target else 0.0,
+                    float(self.traj.ground[0]) + 0.3)
+        self.center = np.array([x_far * 0.45, 0.0, max(0.9, self.traj.apex_m * 0.8)])
+        aspect = max(0.55, self.width() / max(1, self.height()))
+        half = max(1.5, x_far - self.center[0])
+        self.cam_dist = float(np.clip(
+            half / (math.tan(math.radians(FOV) / 2.0) * aspect) * 1.12, 9.0, 42.0))
 
     def set_measured(self, pts: list[tuple[float, float]]) -> None:
         """实测落点（靶面 y/z，米），用于和模型预测直接对比。"""
@@ -165,6 +172,7 @@ class View3D(QWidget):
     def _tick(self) -> None:
         now = time.monotonic()
         dt, self._clock = now - self._clock, now
+        self._apply_keys(dt)
         if self._fx:
             had = True
             self._fx = [f for f in self._fx if now - f["t0"] < self._fx_life + 0.1]
@@ -713,7 +721,7 @@ class View3D(QWidget):
         f.setPointSizeF(8.5)
         p.setFont(f)
         p.drawText(QRectF(12, 8, self.width() - 24, 18), Qt.AlignLeft,
-                   "三维弹道 · 左键旋转 · 滚轮缩放 · 双击复位 · 靶面水平 · 绿点 = 实测落点 · × = 脱靶地面点")
+                   "三维弹道 · WASD 平移（Shift 加速）· 左键拖拽旋转 · 滚轮缩放 · 双击复位 · 靶面水平 · 绿点 = 实测落点 · × = 脱靶地面点")
         if self.traj is not None:
             p.setPen(QPen(QColor(C["accent"])))
             place = (f"落点 {self.target[0]:.2f} m" if (self.target and self._hit_ok)
@@ -723,8 +731,59 @@ class View3D(QWidget):
                        f"最高 {self.traj.apex_m:.2f} m")
 
     # ------------------------------------------------------------------ 交互
+    def _apply_keys(self, dt: float) -> None:
+        if not self._keys:
+            return
+        a = math.radians(self.cam_yaw)
+        fwd = np.array([-math.cos(a), -math.sin(a), 0.0])
+        right = np.array([-math.sin(a), math.cos(a), 0.0])
+        move = np.zeros(3)
+        if Qt.Key_W in self._keys:
+            move += fwd
+        if Qt.Key_S in self._keys:
+            move -= fwd
+        if Qt.Key_D in self._keys:
+            move += right
+        if Qt.Key_A in self._keys:
+            move -= right
+        if not move.any():
+            return
+        speed = max(3.0, self.cam_dist * 0.5)
+        if Qt.Key_Shift in self._keys:
+            speed *= 2.5
+        self.center = self.center + move * speed * dt
+        self.center[0] = float(np.clip(self.center[0], -15.0, 60.0))
+        self.center[1] = float(np.clip(self.center[1], -30.0, 30.0))
+        self.center[2] = float(np.clip(self.center[2], 0.2, 30.0))
+        self.update()
+
+    def keyPressEvent(self, ev) -> None:  # noqa: N802
+        if ev.key() in (Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D, Qt.Key_Shift):
+            if not ev.isAutoRepeat():
+                self._keys.add(ev.key())
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
+
+    def keyReleaseEvent(self, ev) -> None:  # noqa: N802
+        if ev.key() in (Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D, Qt.Key_Shift):
+            if not ev.isAutoRepeat():
+                self._keys.discard(ev.key())
+            ev.accept()
+            return
+        super().keyReleaseEvent(ev)
+
+    def focusOutEvent(self, ev) -> None:  # noqa: N802
+        self._keys.clear()
+        super().focusOutEvent(ev)
+
     def mousePressEvent(self, ev) -> None:  # noqa: N802
+        if ev.button() != Qt.LeftButton:
+            return
+        self.setFocus(Qt.MouseFocusReason)
         self._last_drag = ev.position()
+        self.setCursor(Qt.ClosedHandCursor)
+        ev.accept()
 
     def mouseMoveEvent(self, ev) -> None:  # noqa: N802
         if self._last_drag is None:
@@ -737,14 +796,15 @@ class View3D(QWidget):
 
     def mouseReleaseEvent(self, _ev) -> None:  # noqa: N802
         self._last_drag = None
+        self.unsetCursor()
 
     def wheelEvent(self, ev) -> None:  # noqa: N802
         self.cam_dist = float(np.clip(self.cam_dist * (0.9 if ev.angleDelta().y() > 0 else 1.1), 4, 90))
         self.update()
 
     def mouseDoubleClickEvent(self, _ev) -> None:  # noqa: N802
+        self._fit_camera()
         self.cam_yaw, self.cam_pitch = -46.0, 18.0
-        self.cam_dist = max(8.0, (self.traj.ground[0] * 1.05) if self.traj else 26.0)
         self.update()
 
     def set_view(self, name: str) -> None:
