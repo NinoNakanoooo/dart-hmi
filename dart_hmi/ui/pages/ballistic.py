@@ -50,7 +50,13 @@ from ...core.identify import Sample, synthetic
 from ...core.identify import fit as ident_fit
 from ...core.model import EventRecord
 from ..theme import C
-from ..widgets import Card, DragSpinBox, DragSpinBoxInt, Kpi, PageHeader, StatusPill
+from ..widgets import (
+    Card,
+    Kpi,
+    PageHeader,
+    SliderSpin,
+    StatusPill,
+)
 
 FOV = 34.0
 
@@ -1020,8 +1026,8 @@ class BallisticPage(QWidget):
         root.addLayout(body, 1)
 
     def _spin(self, lo: float, hi: float, val: float, step: float, suffix: str,
-              dec: int = 2) -> DragSpinBox:
-        sp = DragSpinBox()
+              dec: int = 2) -> SliderSpin:
+        sp = SliderSpin()
         sp.setRange(lo, hi)
         sp.setDecimals(dec)
         sp.setSingleStep(step)
@@ -1037,12 +1043,12 @@ class BallisticPage(QWidget):
     def _tab_forward(self) -> QWidget:
         page = _dark_widget()
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(10)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(8)
 
         env = Card("环境与镖参数")
         g1 = QGridLayout()
-        g1.setSpacing(6)
+        g1.setSpacing(5)
         self.spin_h = self._spin(0.0, 3.0, 0.85, 0.05, " m")
         self.spin_wind = self._spin(0.0, 15.0, 0.0, 0.5, " m/s")
         self.spin_wdir = self._spin(0.0, 359.0, 0.0, 15.0, " °", 0)
@@ -1066,7 +1072,7 @@ class BallisticPage(QWidget):
 
         fire = Card("发射与目标")
         g2 = QGridLayout()
-        g2.setSpacing(6)
+        g2.setSpacing(5)
         self.spin_tension = self._spin(1.0, 60.0, 3.6, 0.2, " kg")
         self.spin_pitch = self._spin(-5.0, 35.0, 20.0, 0.5, " °", 1)
         self.spin_yaw = self._spin(-8.0, 8.0, 0.0, 0.05, " °")
@@ -1082,7 +1088,7 @@ class BallisticPage(QWidget):
         self._row(g2, 1, "横向偏移", self.spin_ty, 1)
         self._row(g2, 2, "目标高度", self.spin_tz, 1)
         self._row(g2, 3, "靶面宽", self.spin_tw)
-        self._row(g2, 4, "靶面深", self.spin_th)
+        self._row(g2, 3, "靶面深", self.spin_th, 1)
         fire.body.addLayout(g2)
         lay.addWidget(fire)
 
@@ -1198,7 +1204,7 @@ class BallisticPage(QWidget):
         self.spin_st = self._spin(0.0, 10.0, 1.5, 0.5, " %")
         self.spin_sw = self._spin(0.0, 5.0, 0.6, 0.1, " m/s")
         self.spin_sy = self._spin(0.0, 1.0, 0.02, 0.01, " °", 3)
-        self.spin_n = DragSpinBoxInt()
+        self.spin_n = SliderSpin(integer=True)
         self.spin_n.setRange(100, 2000)
         self.spin_n.setSingleStep(100)
         self.spin_n.setValue(400)

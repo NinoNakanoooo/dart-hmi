@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QSizePolicy,
+    QSlider,
     QSpinBox,
     QTableWidget,
     QVBoxLayout,
@@ -359,6 +360,94 @@ class DragSpinBoxInt(_DragValueMixin, QSpinBox):
 
     def setValue(self, val: float) -> None:  # noqa: N802
         super().setValue(int(round(val)))
+
+
+class SliderSpin(QWidget):
+    """数值框 + 下方滑杆：滑杆往右拖数值变大，与输入框双向同步。
+
+    对外接口与 QDoubleSpinBox 保持一致（value / setValue / setRange /
+    setDecimals / setSingleStep / setSuffix / valueChanged），可直接替换。
+    """
+
+    valueChanged = Signal(float)
+
+    def __init__(self, parent: QWidget | None = None, integer: bool = False) -> None:
+        super().__init__(parent)
+        self._int = integer
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        self.spin = DragSpinBoxInt() if integer else DragSpinBox()
+        lay.addWidget(self.spin)
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setFixedHeight(12)
+        self.slider.setCursor(Qt.PointingHandCursor)
+        self.slider.setFocusPolicy(Qt.NoFocus)
+        self.slider.setToolTip("往右拖数值变大 · 与输入框同步")
+        lay.addWidget(self.slider)
+        self._guard = False
+        self._step = 0.1
+        self.spin.valueChanged.connect(self._on_spin)
+        self.slider.valueChanged.connect(self._on_slider)
+        self._rescale()
+
+    # ---------------------------------------------------------- 兼容接口
+    def setRange(self, lo: float, hi: float) -> None:  # noqa: N802
+        self.spin.setRange(lo, hi)
+        self._rescale()
+
+    def setDecimals(self, dec: int) -> None:  # noqa: N802
+        if hasattr(self.spin, "setDecimals"):
+            self.spin.setDecimals(dec)
+        self._rescale()
+
+    def setSingleStep(self, step: float) -> None:  # noqa: N802
+        self.spin.setSingleStep(step)
+        self._rescale()
+
+    def setSuffix(self, suffix: str) -> None:  # noqa: N802
+        self.spin.setSuffix(suffix)
+
+    def setValue(self, val: float) -> None:  # noqa: N802
+        self.spin.setValue(val)
+
+    def value(self) -> float:
+        return self.spin.value()
+
+    def setToolTip(self, text: str) -> None:  # noqa: N802
+        super().setToolTip(text)
+        self.spin.setToolTip(text)
+
+    # ---------------------------------------------------------- 同步逻辑
+    def _rescale(self) -> None:
+        """按范围与步长重建滑杆刻度；跨度大时格数自适应。"""
+        lo, hi = self.spin.minimum(), self.spin.maximum()
+        raw = self.spin.singleStep() or 0.1
+        n = max(1, min(2000, int(round((hi - lo) / raw))))
+        self._step = (hi - lo) / n
+        self._guard = True
+        self.slider.setRange(0, n)
+        self.slider.setPageStep(max(1, n // 10))
+        self.slider.setValue(int(round((self.spin.value() - lo) / self._step)))
+        self._guard = False
+
+    def _on_spin(self, val: float) -> None:
+        if not self._guard:
+            self._guard = True
+            self.slider.setValue(int(round((val - self.spin.minimum()) / self._step)))
+            self._guard = False
+        self.valueChanged.emit(val)
+
+    def _on_slider(self, idx: int) -> None:
+        if self._guard:
+            return
+        val = self.spin.minimum() + idx * self._step
+        self._guard = True
+        if self._int:
+            self.spin.setValue(int(round(val)))
+        else:
+            self.spin.setValue(round(val, self.spin.decimals()))
+        self._guard = False
 
 
 class FieldRow(QWidget):
