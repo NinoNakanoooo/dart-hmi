@@ -1245,7 +1245,7 @@ class BallisticPage(QWidget):
         self.table_ident.verticalHeader().setVisible(False)
         self.table_ident.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table_ident.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table_ident.setMaximumHeight(190)
+        self.table_ident.setMinimumHeight(300)      # 8 条样本一屏看完，免滚动
         head = self.table_ident.horizontalHeader()
         for i in range(5):
             head.setSectionResizeMode(i, QHeaderView.ResizeToContents)

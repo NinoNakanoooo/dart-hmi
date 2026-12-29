@@ -55,7 +55,7 @@ def _clamp(p: np.ndarray) -> np.ndarray:
 
 
 def _predict(params: np.ndarray, samples: list[Sample], cond: Conditions,
-             mass: float, dia: float) -> np.ndarray:
+             mass: float, dia: float, dt: float = 0.004) -> np.ndarray:
     """返回每条样本在靶面处的 (y, z)，未到达靶面为 nan。"""
     gain, cd, pitch, yaw = _clamp(params)
     spec = DartSpec(mass_kg=mass, diameter_m=dia, drag_cd=float(cd), v0_gain=float(gain))
@@ -67,15 +67,15 @@ def _predict(params: np.ndarray, samples: list[Sample], cond: Conditions,
     out = np.full((len(samples), 2), np.nan)
     for dist, idx in groups.items():
         launches = [Launch(samples[i].tension_kg, float(pitch), float(yaw)) for i in idx]
-        arr = simulate_many(cond, spec, launches, dist, dt=0.004)
+        arr = simulate_many(cond, spec, launches, dist, dt=dt)
         for k, i in enumerate(idx):
             out[i] = arr[k]
     return out
 
 
 def _cost(params: np.ndarray, samples: list[Sample], cond: Conditions,
-          mass: float, dia: float) -> float:
-    pred = _predict(params, samples, cond, mass, dia)
+          mass: float, dia: float, dt: float = 0.004) -> float:
+    pred = _predict(params, samples, cond, mass, dia, dt)
     r = np.hypot(pred[:, 0] - np.array([s.y_m for s in samples]),
                  pred[:, 1] - np.array([s.z_m for s in samples]))
     r = np.where(np.isnan(r), 1.0, r)
@@ -128,7 +128,12 @@ def _nelder_mead(f, x0: np.ndarray, step: np.ndarray,
 def fit(samples: list[Sample], cond: Conditions, mass_kg: float, diameter_m: float,
         init: tuple[float, float, float, float],
         max_iter: int = 220) -> IdentResult:
-    """执行反标定；init = (速度系数, 阻力系数, 仰角, Yaw)。"""
+    """执行反标定；init = (速度系数, 阻力系数, 仰角, Yaw)。
+
+    仰角与速度系数对落点的影响高度相关，单点出发的 Nelder-Mead 容易沿脊线滑到边界。
+    这里先按仰角做多起点粗搜（现场仰角通常落在 -6°~10°），再从最优起点精修，
+    使结果不依赖 init 里的仰角猜测。
+    """
     if len(samples) < 3:
         raise ValueError("样本不足：至少需要 3 发实测弹道，建议 6 发以上并覆盖两个力度")
 
@@ -136,8 +141,23 @@ def fit(samples: list[Sample], cond: Conditions, mass_kg: float, diameter_m: flo
     f = lambda p: _cost(p, samples, cond, mass_kg, diameter_m)   # noqa: E731
     before = _cost(x0, samples, cond, mass_kg, diameter_m)
 
-    best, _cost_best, iters, evals = _nelder_mead(
-        f, x0, np.array([0.45, 0.10, 1.2, 0.25]), max_iter=max_iter)
+    step = np.array([0.45, 0.10, 1.2, 0.25])
+    starts = [float(x0[2])] + [-6.0, -3.0, 0.0, 3.0, 6.0, 10.0]
+    f_coarse = lambda p: _cost(p, samples, cond, mass_kg, diameter_m, 0.012)   # noqa: E731
+    best: np.ndarray | None = None
+    cost_best = float("inf")
+    evals = 0
+    for p_deg in starts:                                  # 阶段一：粗搜（大步长）
+        p0 = x0.copy()
+        p0[2] = p_deg
+        cand, c, _it, ev = _nelder_mead(f_coarse, p0, step, max_iter=40)
+        evals += ev
+        if c < cost_best:
+            best, cost_best = cand, c
+    assert best is not None
+    best, cost_best, iters, ev = _nelder_mead(                # 阶段二：精修
+        f, best, np.array([0.25, 0.06, 0.35, 0.12]), max_iter=max_iter)
+    evals += ev
 
     pred_b = _predict(x0, samples, cond, mass_kg, diameter_m)
     pred_a = _predict(best, samples, cond, mass_kg, diameter_m)
@@ -150,7 +170,7 @@ def fit(samples: list[Sample], cond: Conditions, mass_kg: float, diameter_m: flo
     return IdentResult(
         gain=float(best[0]), cd=float(best[1]),
         pitch_deg=float(best[2]), yaw_deg=float(best[3]),
-        rmse_before_mm=before * 1000.0, rmse_after_mm=_cost_best * 1000.0,
+        rmse_before_mm=before * 1000.0, rmse_after_mm=cost_best * 1000.0,
         iters=iters, evals=evals, samples=list(samples),
         resid_before_mm=per_sample(pred_b), resid_after_mm=per_sample(pred_a),
     )

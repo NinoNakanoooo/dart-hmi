@@ -27,6 +27,19 @@ def test_identify_recovers_synthetic_truth():
     assert res.evals >= len(samples)
 
 
+def test_identify_recovers_from_far_pitch_guess():
+    """现场操作员常把当前仰角（如 20°）当初始值，结果不应依赖这个猜测。"""
+    cond = Conditions(height_m=0.85)
+    samples = synthetic(truth=TRUTH, cond=cond)
+
+    res = fit(samples, cond, mass_kg=0.15, diameter_m=0.040,
+              init=(8.4, 0.55, 20.0, -0.22), max_iter=120)
+
+    assert res.rmse_after_mm < 8.0
+    assert res.gain == pytest.approx(TRUTH[0], abs=0.35)
+    assert res.pitch_deg == pytest.approx(TRUTH[2], abs=0.6)
+
+
 def test_identify_rejects_too_few_samples():
     cond = Conditions()
     with pytest.raises(ValueError):
