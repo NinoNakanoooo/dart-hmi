@@ -1,8 +1,9 @@
 """离线自检：协议编解码、模拟下位机联调、关键数据链路验证（不依赖 GUI）。"""
+import pathlib
 import sys
 import time
 
-sys.path.insert(0, r"C:\Users\12440\Documents\Trae-CN\temp_20261228_01")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from dart_hmi.core import protocol as P
 from dart_hmi.core.params import PARAMS

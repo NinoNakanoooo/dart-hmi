@@ -1,5 +1,11 @@
 # DART HMI · 飞镖机器人上位机
 
+[![CI](https://github.com/NinoNakanoooo/dart-hmi/actions/workflows/ci.yml/badge.svg)](https://github.com/NinoNakanoooo/dart-hmi/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PySide6](https://img.shields.io/badge/PySide6-6.6%2B-41CD52?logo=qt&logoColor=white)](https://doc.qt.io/qtforpython/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)](#环境)
+[![License](https://img.shields.io/badge/License-MIT-yellow)](#许可)
+
 RoboMaster 飞镖系统的调试与赛场控制台。PySide6 桌面应用 + 可移植 STM32 协议栈，
 **真机串口与内置模拟下位机共用同一条解析链路**：界面上的状态机、波形、发射记录，
 在模拟模式下也是真的在跑，不是贴图。
@@ -7,6 +13,24 @@ RoboMaster 飞镖系统的调试与赛场控制台。PySide6 桌面应用 + 可�
 下图与后文所有截图均由内置模拟下位机实时产生（8 发、48 s 会话）。
 
 ![总览](docs/images/dashboard.png)
+
+---
+
+## 目录
+
+- [它解决什么问题](#它解决什么问题)
+- [功能一览](#功能一览)
+- [界面](#界面)
+- [核心能力](#核心能力)
+- [架构](#架构)
+- [通信协议](#通信协议)
+- [快速开始](#快速开始)
+- [STM32 移植](#stm32-移植)
+- [开发指南](#开发指南)
+- [工程质量](#工程质量)
+- [性能](#性能)
+- [常见问题](#常见问题)
+- [许可](#许可)
 
 ---
 
@@ -18,12 +42,30 @@ RoboMaster 飞镖系统的调试与赛场控制台。PySide6 桌面应用 + 可�
 
 这套上位机把这件事变成闭环：
 
-1. **建模** —— 三维弹道（RK4 积分 + 阻力/升力/风场），从张力、发射角推算落点；
+1. **建模** —— 三维弹道（RK4 积分 + 阻力/风场），从张力、发射角推算落点；
 2. **反解** —— 给定目标距离与高度，反算所需力度、仰角与 yaw 补偿；
 3. **标定** —— 多组实测（距离、张力、偏差）最小二乘拟合 `T = quad·d² + k·d + b`，一键回写下位机；
 4. **验证** —— 蒙特卡洛散布预测，与实弹记录对照，看模型到底准不准；
 5. **反标定** —— 已知落点反推气动系数（Nelder-Mead），把「理论值」换成「这台机器自己的值」；
 6. **复盘** —— 全帧录制 + 倍速回放，现场只发生一次的故障可以带回实验室反复看。
+
+---
+
+## 功能一览
+
+| 页面 | 用途 | 关键点 |
+|---|---|---|
+| 总览 | 全局状态、目标与手动发射 | 连接/急停/发射入口，链路与状态机实时刷新 |
+| 赛场场景 | 官方场地俯视图 | 站位、增益点、比赛计时、飞镖窗口、落点按横向偏移投场 |
+| 三维弹道 | 弹道正解 / 反解 / 散布 | 水平靶板、命中反馈、WASD 视角、时间轴逐帧 |
+| 实时波形 | 20 Hz 遥测曲线 | 暂停、标记、游标读数、导出 CSV |
+| 参数调校 | 72 项参数读写 | 分组编辑、写入/读回、存盘/恢复默认、危险项二次确认 |
+| 标定拟合 | 张力—距离拟合 | 分组统计、质量评分、一键回写、单文件 HTML 报告 |
+| 发射记录 | 历次发射明细 | 偏差、着靶速度、命中判定、统计汇总 |
+| 赛前自检 | 上场前逐项检查 | 联锁、限位、通信、参数一致性 |
+| 通信监视 | 原始帧收发 | 逐帧解析、录制 JSONL、倍速回放 |
+| 协议说明 | 帧格式与命令集 | 字段表、CRC 参数、命令字索引 |
+| 系统设置 | 串口与界面 | 端口/波特率、主题强调色、队名呼号 |
 
 ---
 
@@ -122,8 +164,6 @@ RoboMaster 飞镖系统的调试与赛场控制台。PySide6 桌面应用 + 可�
 | `Ctrl+1…0` | 直接切到第 1–10 页 |
 | `Ctrl+E` / `Ctrl+F` / `Ctrl+R` | 急停 / 快速发射 / 连接或断开 |
 
-页面按需构建，冷启动从 382 ms 降到 **93 ms**（同机同口径）。
-
 ### 实时波形与赛场场景
 
 - 20 Hz 遥测，张力锯齿、电流脉冲、yaw 阶跃同屏；可暂停、加标记、导出 CSV、游标读数；
@@ -144,9 +184,12 @@ dart_hmi/
   assets/      图标
 stm32/dart_proto/   可移植 C 协议栈（9 个文件，MSVC 零警告）
 tools/         协议校验、C/Python 交叉校验、图标生成、快捷方式
-tests/         协议 / 标定 / 弹道 / 模拟器 / 反标定 / 录制 / 报告
+tests/         协议 / 标定 / 弹道 / 模拟器 / 反标定 / 录制 / 报告 / 三维视图 / 主题
 .github/       GitHub Actions CI
 ```
+
+数据只有一条主干：`Transport → FrameParser → Controller → UI`。
+模拟下位机实现的是 `Transport` 接口，因此**换源不换链路**，UI 层对数据来源无感知。
 
 ---
 
@@ -176,13 +219,35 @@ tests/         协议 / 标定 / 弹道 / 模拟器 / 反标定 / 录制 / 报�
 
 ## 快速开始
 
+### 环境
+
+- Python 3.10+（开发环境 3.12）
+- PySide6 ≥ 6.6、pyqtgraph ≥ 0.13、numpy ≥ 1.24、pyserial ≥ 3.5
+- Windows 10/11（串口与高 DPI 相关代码 Windows 优先，其他平台未验证）
+
+### 安装与运行
+
 ```bash
+git clone https://github.com/NinoNakanoooo/dart-hmi.git
+cd dart-hmi
+python -m venv .venv
+.venv\Scripts\activate            # PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python -m dart_hmi            # 正常启动
-python -m dart_hmi --sim      # 启动并直接连上模拟下位机
+
+python -m dart_hmi                # 正常启动
+python -m dart_hmi --sim          # 启动并直接连上模拟下位机
 ```
 
-或双击 `启动上位机.bat` / `模拟演示.bat`。顶栏勾选「模拟」再点「连接」即可复现全部截图。
+也可以双击 `启动上位机.bat` / `模拟演示.bat`（会用仓库内虚拟环境或系统 Python）。
+
+**先看效果不必接硬件**：顶栏勾选「模拟」再点「连接」，即可复现本文所有截图与数据。
+
+### 接真机
+
+1. 设置页选择串口（USB 转串口通常是 `COM3` 以上）与波特率（默认 115200）；
+2. 点「连接」，状态灯转绿后顶栏显示实时状态机；
+3. 首次上场前跑一次**赛前自检**，确认联锁与参数一致性；
+4. `Ctrl+E` 随时急停。
 
 ---
 
@@ -199,36 +264,116 @@ python -m dart_hmi --sim      # 启动并直接连上模拟下位机
 | `dart_port_stm32f4_example.c` | STM32F4 + HAL 参考实现（UART DMA + 空闲中断） |
 | `dart_smoke_test.c` | PC 上的冒烟测试（MSVC 零警告） |
 
+移植三步：拷贝 `dart_proto/` → 填 `dart_port_t` 里的回调（`write` / `now_ms` / `set_load_mos` / `set_gate`
+必填，其余可置 `NULL` 由状态机跳过；要存盘再补 `param_flash_*`）→ 主循环每 1 ms 调一次 `dart_app_loop()`，
+串口中断里把收到的字节交给 `dart_app_on_rx()`。
+
+协议、参数、状态机代码一行都不用改；想先验证逻辑，可以直接编译 `dart_smoke_test.c` 在 PC 上跑。
+
+---
+
+## 开发指南
+
+### 加一个页面
+
+1. 在 `dart_hmi/ui/pages/` 新建 `XxxPage(QWidget)`，构造函数接收 `Controller`；
+2. 在 `main_window.py` 的 `NAV` 里追加 `("名称", XxxPage)`；
+3. 页面按需构建（懒加载），无需改其他代码；命令面板会自动收录。
+
+### 加一项参数
+
+1. `dart_hmi/core/params.py` 增加 `ParamDef`（编号、名称、范围、单位、默认值、危险标记）；
+2. `stm32/dart_proto/dart_params.c` 同步默认值表；
+3. 参数调校页按 `GROUPS` 自动渲染，无需改界面代码；跑一次 `pytest` 与协议自检确认两端一致。
+
+### 改协议
+
+1. 改 `dart_hmi/core/protocol.py` 与 `stm32/dart_proto/dart_protocol.[ch]`；
+2. `python tools/verify_protocol.py` 跑协议编解码与模拟链路自检；
+3. `python tools/crosscheck_c.py` 编译 C 端做逐帧比对（需要 MSVC 或 gcc）。
+
+### 本地检查
+
+```bash
+pip install -e ".[dev]"
+python -m pytest -q          # 78 个单测，约 2 s
+python -m ruff check .       # 静态检查
+python tools/verify_protocol.py
+```
+
 ---
 
 ## 工程质量
 
-```bash
-pip install -e ".[dev]"
-python -m pytest -q          # 73 个单测，约 2 s
-python -m ruff check .
-python tools/verify_protocol.py
-```
-
 单测覆盖：CRC 标准向量、粘包/半包/噪声重同步、44 字节遥测布局、负载往返、
 标定拟合、弹道正解/反解闭环、蒙特卡洛可复现性、模拟下位机完整发射时序与联锁、
-反标定收敛、录制文件容错、报告 HTML 转义。
+反标定收敛、录制文件容错、报告 HTML 转义、三维视图靶面折算与相机缓存、主题切换。
 
 GitHub Actions 在 Ubuntu / Windows × Python 3.10 / 3.12 上跑同一套测试，并单独跑 ruff；
-`tools/verify_protocol.py` 作为第二道防线，保证协议文档与实现一致。
+`tools/verify_protocol.py` 作为第二道防线，不依赖 GUI 直接验协议编解码、粘包重同步与模拟链路联调。
+
+| 检查项 | 命令 | 现状 |
+|---|---|---|
+| 单元测试 | `pytest -q` | 78 passed |
+| 静态检查 | `ruff check .` | 0 issue |
+| 协议自检 | `tools/verify_protocol.py` | 通过 |
+| C 端冒烟 | `dart_smoke_test.c` | MSVC 零警告 |
+| CI | GitHub Actions | 4 组合矩阵 |
+
+---
+
+## 性能
+
+同机口径（i7 / Windows 11 / 离屏渲染）：
+
+| 指标 | 数值 |
+|---|---|
+| 主窗口构造（懒加载，仅建首屏） | ≈ 65 ms |
+| 首屏渲染 | ≈ 15 ms |
+| 三维视图单帧（含投影与绘制） | ≈ 6.6 ms（≈150 fps） |
+| 回放 316 帧 / 5.2 s 会话 | < 1 s 完成状态还原 |
+
+三维视图做了相机基向量、散布椭圆几何、地面网格的世界系缓存，重绘只做投影。
 
 ---
 
 ## 关于精度
 
-弹道模型用的是简化气动（二次阻力 + 线性升力 + 常值风场），足够做参数敏感度分析，
-但不是 CFD。真要打准，靠的是**标定页拿实测点拟合**，模型只负责给一个好的初值和方向。
-反标定页可以把实测数据回灌，修正阻力系数与升力系数，让模型跟着这台机器走。
+弹道模型用的是简化气动（二次阻力 + 常值风场），足够做参数敏感度分析，但不是 CFD。
+真要打准，靠的是**标定页拿实测点拟合**，模型只负责给一个好的初值和方向。
+反标定页可以把实测数据回灌，修正阻力系数与发射效率，让模型跟着这台机器走。
 
 ---
 
-## 环境
+## 常见问题
 
-- Python 3.10+（开发环境 3.12）
-- PySide6 ≥ 6.6、pyqtgraph ≥ 0.13、numpy ≥ 1.24、pyserial ≥ 3.5
-- Windows 10/11（串口与高 DPI 相关代码 Windows 优先，其他平台未验证）
+**找不到串口？**
+装好 USB 转串口驱动（CH340 / CP210x），设置页点「刷新」；被其他软件占用时端口不会出现在列表里。
+
+**模拟模式下数据是真的吗？**
+是。模拟下位机跑完整状态机与发射时序，包括充能、撒放、后坐与故障注入，不是预录数据。
+
+**能不用硬件做标定演示吗？**
+可以。模拟模式下点标定页「一键标定射击」会自动发射并按距离采集落点；反标定标签页的「载入示例」
+则直接生成带噪声的实测点，两者都能走完拟合、评分、导出报告全流程。
+
+**界面字体发虚 / 高 DPI 模糊？**
+程序使用 `PassThrough` 缩放策略，支持 125% / 150% 等非整数比例。若仍模糊，先确认显示器工作在原生分辨率，
+再检查显卡驱动是否开了额外的缩放；笔记本外接屏常见的是把缩放设在了错误的那块屏上。
+
+**为什么我这边命中率比截图低？**
+截图工况是 16 m、20° 高抛、1% 力度重复性。水平靶面对纵向极敏感（20° 着角下 1 mm 高度差 ≈ 2.7 mm 纵向偏差），
+实际力度波动更大时命中率自然下降——这正是需要闭环标定的原因。
+
+---
+
+## 许可
+
+MIT License。协议栈与上位机代码可自由用于队内开发与二次修改；
+转载或用于商业用途请保留版权声明。
+
+---
+
+<p align="center">
+  <sub>Built for RoboMaster · 飞镖组</sub>
+</p>
